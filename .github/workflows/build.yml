@@ -1,0 +1,50 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -e ".[build]"
+      - name: Build with PyInstaller
+        run: pyinstaller --noconfirm --clean --name scrcpy-studio --windowed --paths src src/scrcpy_studio/_entry.py
+      - name: Package Linux artifact
+        run: tar -czf scrcpy-studio-linux-x86_64.tar.gz -C dist scrcpy-studio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scrcpy-studio-linux-x86_64
+          path: scrcpy-studio-linux-x86_64.tar.gz
+          retention-days: 14
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -e ".[build]"
+      - name: Build with PyInstaller
+        run: pyinstaller --noconfirm --clean --name scrcpy-studio --windowed --paths src src/scrcpy_studio/_entry.py
+      - name: Package Windows artifact
+        run: Compress-Archive -Path dist\scrcpy-studio -DestinationPath scrcpy-studio-windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scrcpy-studio-windows-x64
+          path: scrcpy-studio-windows-x64.zip
+          retention-days: 14
