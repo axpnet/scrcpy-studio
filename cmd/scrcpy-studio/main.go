@@ -4,14 +4,18 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"image/color"
 	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
@@ -41,6 +45,12 @@ type appState struct {
 	// resulting SIGKILL as an error.
 	sessionLabel string
 	stopping     bool
+
+	// activeSerial is the ADB serial currently targeted by scrcpy launches
+	// when one or more devices are connected; usbSerial tracks the first online
+	// USB device for one-click Wi-Fi switching.
+	activeSerial string
+	usbSerial    string
 
 	// refreshStatus rewrites the toolchain status label; assigned in
 	// main once the label exists. May be treated as optional by helpers.
@@ -138,7 +148,7 @@ func main() {
 		if state.adbPath == "" {
 			return nil
 		}
-		return &adb.Client{ADBPath: state.adbPath}
+		return &adb.Client{ADBPath: state.adbPath, Serial: state.usbSerial}
 	}, logf))
 	settingsTab := buildSettingsTab(state, applyToolchain, logf, refreshStatus)
 
@@ -182,7 +192,112 @@ func main() {
 	})
 	toggleLogBtn.Importance = widget.LowImportance
 
-	statusRow := container.NewBorder(nil, nil, nil, toggleLogBtn, status)
+	ledNone := color.NRGBA{R: 100, G: 116, B: 139, A: 255}
+	ledUSB := color.NRGBA{R: 16, G: 185, B: 129, A: 255}
+	ledWiFi := color.NRGBA{R: 56, G: 189, B: 248, A: 255}
+	devLED := canvas.NewCircle(ledNone)
+	devLEDWrap := container.NewCenter(container.NewGridWrap(fyne.NewSize(10, 10), devLED))
+	devLabel := widget.NewLabel("Nessun dispositivo")
+
+	updateDevices := func(devs []adb.Device) {
+		var online []adb.Device
+		for _, d := range devs {
+			if d.State == "device" {
+				online = append(online, d)
+			}
+		}
+		if len(online) == 0 {
+			state.activeSerial = ""
+			devLED.FillColor = ledNone
+			devLED.Refresh()
+			devLabel.SetText("Nessun dispositivo")
+			return
+		}
+		// Keep current selection if still online; otherwise pick the first online device.
+		chosen := online[0]
+		for _, d := range online {
+			if d.Serial == state.activeSerial {
+				chosen = d
+				break
+			}
+		}
+		state.activeSerial = chosen.Serial
+
+		hasUSB, hasWiFi := false, false
+		state.usbSerial = ""
+		for _, d := range online {
+			if strings.Contains(d.Serial, ":") {
+				hasWiFi = true
+			} else {
+				hasUSB = true
+				if state.usbSerial == "" {
+					state.usbSerial = d.Serial
+				}
+			}
+		}
+		if strings.Contains(chosen.Serial, ":") {
+			devLED.FillColor = ledWiFi
+		} else {
+			devLED.FillColor = ledUSB
+		}
+		devLED.Refresh()
+
+		name := chosen.Model
+		if name == "" {
+			name = chosen.Serial
+		}
+		transport := "USB"
+		if strings.Contains(chosen.Serial, ":") {
+			transport = "Wi-Fi"
+		}
+		if len(online) == 1 {
+			devLabel.SetText(fmt.Sprintf("%s: %s", transport, name))
+		} else {
+			modes := "USB"
+			if hasUSB && hasWiFi {
+				modes = "USB + Wi-Fi"
+			} else if hasWiFi {
+				modes = "Wi-Fi"
+			}
+			devLabel.SetText(fmt.Sprintf("%s: %s (%d: %s)", transport, name, len(online), modes))
+		}
+	}
+
+	pollStop := make(chan struct{})
+	go func() {
+		pollOnce := func() {
+			if state.closed.Load() {
+				return
+			}
+			adbPath := state.adbPath
+			if adbPath == "" {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			devs, err := (&adb.Client{ADBPath: adbPath}).Devices(ctx)
+			cancel()
+			if err != nil {
+				return
+			}
+			state.post(func() {
+				updateDevices(devs)
+			})
+		}
+		pollOnce()
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pollStop:
+				return
+			case <-ticker.C:
+				pollOnce()
+			}
+		}
+	}()
+
+	devBadge := container.NewHBox(devLEDWrap, devLabel)
+	statusRow := container.NewBorder(nil, nil, devBadge, toggleLogBtn, status)
 	statusBar := container.NewVBox(
 		widget.NewSeparator(),
 		container.New(layout.NewCustomPaddedLayout(4, 6, 16, 16), statusRow),
@@ -192,6 +307,7 @@ func main() {
 	w.SetContent(content)
 	w.SetOnClosed(func() {
 		state.closed.Store(true)
+		close(pollStop)
 		state.session.Stop()
 	})
 	w.ShowAndRun()
@@ -564,6 +680,9 @@ func startProcess(state *appState, args []string, label string, setRunning func(
 	if state.session != nil {
 		logf("una sessione e' gia' attiva")
 		return
+	}
+	if state.activeSerial != "" {
+		args = append([]string{"-s", state.activeSerial}, args...)
 	}
 	onOutput := func(line string) {
 		state.post(func() { logf("%s", line) })

@@ -96,12 +96,17 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 		led.Refresh()
 	} else {
 		switchBtn.OnTapped = func() {
+			c := newClient()
+			if c == nil {
+				wifiStatus.SetText("adb non trovato.")
+				return
+			}
 			applyState(true)
 			wifiStatus.SetText("Attivazione Wi-Fi ADB in corso...")
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
-				addr, err := client.EnableWireless(ctx, 5555)
+				addr, err := c.EnableWireless(ctx, 5555)
 				state.post(func() {
 					if err != nil {
 						connected = false
