@@ -12,6 +12,8 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/axpnet/scrcpy-studio/internal/bundle"
@@ -67,7 +69,7 @@ type buttonPair struct {
 func main() {
 	a := app.New()
 	w := a.NewWindow("scrcpy-studio " + version)
-	w.Resize(fyne.NewSize(980, 720))
+	w.Resize(fyne.NewSize(880, 680))
 
 	state := &appState{}
 	applyToolchain := func(tc *bundle.Toolchain) {
@@ -84,20 +86,29 @@ func main() {
 	}
 
 	status := widget.NewLabel("")
+	status.Truncation = fyne.TextTruncateEllipsis
 	refreshStatus := func() {
-		text := fmt.Sprintf("scrcpy: %s [%s] | adb: %s", dash(state.scrcpyPath), dash(state.source), dash(state.adbPath))
+		text := fmt.Sprintf("scrcpy: %s [%s]  •  adb: %s", dash(state.scrcpyPath), dash(state.source), dash(state.adbPath))
 		if state.sessionLabel != "" {
-			text = "Attiva: " + state.sessionLabel + " | " + text
+			text = "● Attiva: " + state.sessionLabel + "  •  " + text
 		}
 		status.SetText(text)
 	}
 	state.refreshStatus = refreshStatus
 	refreshStatus()
 
-	log := widget.NewMultiLineEntry()
-	log.Disable()
+	logEntry := widget.NewMultiLineEntry()
+	logEntry.TextStyle = fyne.TextStyle{Monospace: true}
+	logEntry.Wrapping = fyne.TextWrapWord
+	logEntry.SetPlaceHolder("Output di scrcpy e log di sessione...")
+	logEntry.Disable()
 	logf := func(format string, args ...any) {
-		log.SetText(log.Text + "\n" + fmt.Sprintf(format, args...))
+		line := fmt.Sprintf(format, args...)
+		if logEntry.Text == "" {
+			logEntry.SetText(line)
+		} else {
+			logEntry.SetText(logEntry.Text + "\n" + line)
+		}
 	}
 
 	var pairs []*buttonPair
@@ -121,19 +132,76 @@ func main() {
 	settingsTab := buildSettingsTab(state, applyToolchain, logf, refreshStatus)
 
 	tabs := container.NewAppTabs(
-		container.NewTabItem("Schermo", displayTab),
-		container.NewTabItem("Fotocamera", cameraTab),
-		container.NewTabItem("Impostazioni", settingsTab),
+		container.NewTabItemWithIcon("Schermo", theme.ComputerIcon(), displayTab),
+		container.NewTabItemWithIcon("Fotocamera", theme.MediaPhotoIcon(), cameraTab),
+		container.NewTabItemWithIcon("Impostazioni", theme.SettingsIcon(), settingsTab),
 	)
 
-	top := container.NewHBox(status)
-	content := container.NewVBox(top, tabs, log)
+	logTitle := widget.NewLabelWithStyle("Log", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	clearLogBtn := widget.NewButtonWithIcon("Pulisci", theme.DeleteIcon(), func() {
+		logEntry.SetText("")
+	})
+	clearLogBtn.Importance = widget.LowImportance
+	logHeader := container.NewBorder(nil, nil, logTitle, clearLogBtn)
+	logPanel := container.New(
+		layout.NewCustomPaddedLayout(8, 8, 16, 16),
+		container.NewBorder(logHeader, nil, nil, nil, logEntry),
+	)
+
+	logVisible := false
+	split := container.NewVSplit(tabs, logPanel)
+	split.SetOffset(0.70)
+
+	mainArea := container.NewStack(tabs)
+	var toggleLogBtn *widget.Button
+	toggleLogBtn = widget.NewButtonWithIcon("Log", theme.MoveUpIcon(), func() {
+		logVisible = !logVisible
+		if logVisible {
+			toggleLogBtn.SetIcon(theme.MoveDownIcon())
+			split.Leading = tabs
+			split.Trailing = logPanel
+			split.Refresh()
+			mainArea.Objects = []fyne.CanvasObject{split}
+		} else {
+			toggleLogBtn.SetIcon(theme.MoveUpIcon())
+			mainArea.Objects = []fyne.CanvasObject{tabs}
+		}
+		mainArea.Refresh()
+	})
+	toggleLogBtn.Importance = widget.LowImportance
+
+	statusRow := container.NewBorder(nil, nil, nil, toggleLogBtn, status)
+	statusBar := container.NewVBox(
+		widget.NewSeparator(),
+		container.New(layout.NewCustomPaddedLayout(4, 6, 16, 16), statusRow),
+	)
+
+	content := container.NewBorder(nil, statusBar, nil, nil, mainArea)
 	w.SetContent(content)
 	w.SetOnClosed(func() {
 		state.closed.Store(true)
 		state.session.Stop()
 	})
 	w.ShowAndRun()
+}
+
+func labeledField(label string, field fyne.CanvasObject) fyne.CanvasObject {
+	lbl := widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	return container.NewVBox(lbl, field)
+}
+
+func paddedTab(objects ...fyne.CanvasObject) fyne.CanvasObject {
+	body := container.New(layout.NewCustomPaddedVBoxLayout(14), objects...)
+	return container.NewVScroll(
+		container.New(layout.NewCustomPaddedLayout(16, 16, 20, 20), body),
+	)
+}
+
+func actionBar(launchBtn, stopBtn *widget.Button) fyne.CanvasObject {
+	return container.New(
+		layout.NewCustomPaddedLayout(4, 0, 0, 0),
+		container.NewHBox(launchBtn, stopBtn, layout.NewSpacer()),
+	)
 }
 
 func dash(s string) string {
@@ -162,19 +230,8 @@ func buildDisplayTab(state *appState, logf func(string, ...any), setRunning func
 	record := widget.NewEntry()
 	record.SetPlaceHolder("/percorso/video.mp4")
 
-	form := widget.NewForm(
-		widget.NewFormItem("", fullscreen),
-		widget.NewFormItem("", turnOff),
-		widget.NewFormItem("", awake),
-		widget.NewFormItem("", noControl),
-		widget.NewFormItem("Bitrate", bitrate),
-		widget.NewFormItem("Max FPS", maxFPS),
-		widget.NewFormItem("Max size", maxSize),
-		widget.NewFormItem("Registra", record),
-	)
-
 	var launchBtn, stopBtn *widget.Button
-	launchBtn = widget.NewButton("Avvia", func() {
+	launchBtn = widget.NewButtonWithIcon("Avvia", theme.MediaPlayIcon(), func() {
 		recordPath := strings.TrimSpace(record.Text)
 		args, err := scrcpy.DisplayArgs(scrcpy.DisplayOptions{
 			Fullscreen:    fullscreen.Checked,
@@ -195,11 +252,35 @@ func buildDisplayTab(state *appState, logf func(string, ...any), setRunning func
 		}
 		startProcess(state, args, "display", setRunning, status, logf)
 	})
-	stopBtn = widget.NewButton("Ferma", func() { stopSession(state, logf) })
+	launchBtn.Importance = widget.HighImportance
+	stopBtn = widget.NewButtonWithIcon("Ferma", theme.MediaStopIcon(), func() { stopSession(state, logf) })
+	stopBtn.Importance = widget.DangerImportance
 	stopBtn.Disable()
 	register(launchBtn, stopBtn)
-	form.AppendItem(widget.NewFormItem("", container.NewHBox(launchBtn, stopBtn)))
-	return container.NewVBox(form)
+
+	optionsCard := widget.NewCard(
+		"Opzioni",
+		"",
+		container.NewGridWithColumns(2, fullscreen, turnOff, awake, noControl),
+	)
+
+	videoGrid := container.NewGridWithColumns(
+		3,
+		labeledField("Bitrate", bitrate),
+		labeledField("Max FPS", maxFPS),
+		labeledField("Max size", maxSize),
+	)
+	videoCard := widget.NewCard(
+		"Video e registrazione",
+		"",
+		container.New(
+			layout.NewCustomPaddedVBoxLayout(10),
+			videoGrid,
+			labeledField("Registra su file (opzionale)", record),
+		),
+	)
+
+	return paddedTab(optionsCard, videoCard, actionBar(launchBtn, stopBtn))
 }
 
 func buildCameraTab(state *appState, logf func(string, ...any), setRunning func(bool), register func(*widget.Button, *widget.Button), status *widget.Label) fyne.CanvasObject {
@@ -296,7 +377,7 @@ func buildCameraTab(state *appState, logf func(string, ...any), setRunning func(
 	}
 
 	var detectBtn *widget.Button
-	detectBtn = widget.NewButton("Rileva fotocamere", func() {
+	detectBtn = widget.NewButtonWithIcon("Rileva", theme.ViewRefreshIcon(), func() {
 		path := state.scrcpyPath
 		if path == "" {
 			status.SetText("scrcpy non trovato")
@@ -340,7 +421,7 @@ func buildCameraTab(state *appState, logf func(string, ...any), setRunning func(
 	})
 
 	var launchBtn, stopBtn *widget.Button
-	launchBtn = widget.NewButton("Avvia", func() {
+	launchBtn = widget.NewButtonWithIcon("Avvia", theme.MediaPlayIcon(), func() {
 		cameraID := -1
 		for i, item := range camItems {
 			if item == camSelect.Selected && i < len(cams) {
@@ -364,22 +445,41 @@ func buildCameraTab(state *appState, logf func(string, ...any), setRunning func(
 		}
 		startProcess(state, args, "camera", setRunning, status, logf)
 	})
-	stopBtn = widget.NewButton("Ferma", func() { stopSession(state, logf) })
+	launchBtn.Importance = widget.HighImportance
+	stopBtn = widget.NewButtonWithIcon("Ferma", theme.MediaStopIcon(), func() { stopSession(state, logf) })
+	stopBtn.Importance = widget.DangerImportance
 	stopBtn.Disable()
 	register(launchBtn, stopBtn)
 
-	form := widget.NewForm(
-		widget.NewFormItem("Fotocamera", camSelect),
-		widget.NewFormItem("Rilevamento", detectBtn),
-		widget.NewFormItem("Risoluzione", sizeSelect),
-		widget.NewFormItem("FPS", fpsSelect),
-		widget.NewFormItem("", highSpeed),
-		widget.NewFormItem("", torch),
-		widget.NewFormItem("Bitrate", bitrate),
-		widget.NewFormItem("Registra", record),
-		widget.NewFormItem("", container.NewHBox(launchBtn, stopBtn)),
+	camSelect.PlaceHolder = "Premi Rileva per cercare le fotocamere"
+	sizeSelect.PlaceHolder = "Automatica"
+	fpsSelect.PlaceHolder = "Auto"
+
+	camRow := container.NewBorder(nil, nil, nil, detectBtn, camSelect)
+	paramsGrid := container.NewGridWithColumns(
+		3,
+		labeledField("Risoluzione", sizeSelect),
+		labeledField("FPS", fpsSelect),
+		labeledField("Bitrate", bitrate),
 	)
-	return container.NewVBox(form)
+	sourceCard := widget.NewCard(
+		"Sorgente fotocamera",
+		"",
+		container.New(
+			layout.NewCustomPaddedVBoxLayout(10),
+			labeledField("Fotocamera", camRow),
+			paramsGrid,
+			container.NewGridWithColumns(2, highSpeed, torch),
+		),
+	)
+
+	recordCard := widget.NewCard(
+		"Registrazione",
+		"",
+		labeledField("Registra su file (opzionale)", record),
+	)
+
+	return paddedTab(sourceCard, recordCard, actionBar(launchBtn, stopBtn))
 }
 
 func buildSettingsTab(state *appState, applyToolchain func(*bundle.Toolchain), logf func(string, ...any), refreshStatus func()) fyne.CanvasObject {
@@ -395,7 +495,7 @@ func buildSettingsTab(state *appState, applyToolchain func(*bundle.Toolchain), l
 	hint.Wrapping = fyne.TextWrapWord
 	saved := widget.NewLabel("")
 
-	saveBtn := widget.NewButton("Salva", func() {
+	saveBtn := widget.NewButtonWithIcon("Salva impostazioni", theme.DocumentSaveIcon(), func() {
 		newCfg := config.Config{
 			ScrcpyPath: strings.TrimSpace(scrcpyEntry.Text),
 			ADBPath:    strings.TrimSpace(adbEntry.Text),
@@ -416,13 +516,21 @@ func buildSettingsTab(state *appState, applyToolchain func(*bundle.Toolchain), l
 		refreshStatus()
 		saved.SetText("Impostazioni salvate")
 	})
+	saveBtn.Importance = widget.HighImportance
 
-	form := widget.NewForm(
-		widget.NewFormItem("Percorso scrcpy", scrcpyEntry),
-		widget.NewFormItem("Percorso adb", adbEntry),
-		widget.NewFormItem("", saveBtn),
+	pathsCard := widget.NewCard(
+		"Toolchain scrcpy / adb",
+		"",
+		container.New(
+			layout.NewCustomPaddedVBoxLayout(10),
+			labeledField("Percorso scrcpy", scrcpyEntry),
+			labeledField("Percorso adb", adbEntry),
+			hint,
+		),
 	)
-	return container.NewVBox(form, hint, saved)
+
+	saveRow := container.NewHBox(saveBtn, saved, layout.NewSpacer())
+	return paddedTab(pathsCard, saveRow)
 }
 
 func stopSession(state *appState, logf func(string, ...any)) {
