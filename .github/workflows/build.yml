@@ -17,7 +17,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libgtk-3-dev libxxf86vm-dev pkg-config
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.26"
+          go-version: "1.26.12" # pinned: latest 1.26.x fixing the newest stdlib advisories
           cache: true
       - name: Fetch bundled scrcpy
         run: bash scripts/fetch-scrcpy.sh linux-amd64
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.26"
+          go-version: "1.26.12" # pinned: latest 1.26.x fixing the newest stdlib advisories
           cache: true
       - name: Fetch bundled scrcpy
         run: bash scripts/fetch-scrcpy.sh windows-amd64
