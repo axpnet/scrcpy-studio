@@ -46,7 +46,15 @@ extract() {
   local archive="$1" out="$2"
   mkdir -p "$out"
   case "$archive" in
-    *.zip) unzip -q "$archive" -d "$out" ;;
+    *.zip)
+      if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$archive" -d "$out"
+      elif [ -x /c/Windows/System32/tar.exe ]; then
+        /c/Windows/System32/tar.exe -xf "$archive" -C "$out"
+      else
+        tar -xf "$archive" -C "$out"
+      fi
+      ;;
     *) tar -xzf "$archive" -C "$out" ;;
   esac
 }
