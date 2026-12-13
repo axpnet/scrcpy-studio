@@ -1,6 +1,10 @@
+// Copyright (c) 2026 axpnet
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package bundle
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,6 +50,42 @@ func TestBundledExtraction(t *testing.T) {
 	again, err := bundledDir()
 	if err != nil || again != dir {
 		t.Fatalf("bundledDir() second call = %q, %v", again, err)
+	}
+}
+
+func TestBundledTamperReextracts(t *testing.T) {
+	if _, err := fs.Stat(scrcpyFS, bundleRoot+"/"+platformDir()); err != nil {
+		t.Skipf("no bundled scrcpy for %s", platformDir())
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("cache dir override only verified on linux")
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	dir, err := bundledDir()
+	if err != nil {
+		t.Fatalf("bundledDir() error: %v", err)
+	}
+	// Tamper with an extracted binary: the next Resolve must notice the
+	// mismatch against the embedded copy and re-extract, not trust the
+	// .complete marker.
+	victim := filepath.Join(dir, "scrcpy")
+	if err := os.WriteFile(victim, []byte("tampered"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	again, err := bundledDir()
+	if err != nil || again != dir {
+		t.Fatalf("bundledDir() after tamper = %q, %v", again, err)
+	}
+	embedded, err := fs.ReadFile(scrcpyFS, bundleRoot+"/"+platformDir()+"/scrcpy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onDisk, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(embedded, onDisk) {
+		t.Fatal("tampered binary was not restored from the embedded copy")
 	}
 }
 

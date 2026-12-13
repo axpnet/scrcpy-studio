@@ -1,6 +1,10 @@
+// Copyright (c) 2026 axpnet
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package bundle
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -72,7 +76,10 @@ func bundledDir() (string, error) {
 	}
 	dest := filepath.Join(cacheBase, "scrcpy-studio", version, pdir)
 	marker := filepath.Join(dest, ".complete")
-	if _, err := os.Stat(marker); err == nil {
+	// The marker alone is not trusted: a tampered or partially deleted
+	// cache must never be executed blindly. Re-verify the extracted files
+	// against the embedded copy and re-extract on any mismatch.
+	if _, err := os.Stat(marker); err == nil && verifyExtracted(root, dest) {
 		return dest, nil
 	}
 	if err := extract(root, dest); err != nil {
@@ -84,11 +91,34 @@ func bundledDir() (string, error) {
 	return dest, nil
 }
 
+// verifyExtracted reports whether every embedded file under root exists
+// in dest with identical contents.
+func verifyExtracted(root, dest string) bool {
+	ok := true
+	_ = fs.WalkDir(scrcpyFS, root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel := strings.TrimPrefix(path, root+"/")
+		embedded, err := fs.ReadFile(scrcpyFS, path)
+		if err != nil {
+			ok = false
+			return nil
+		}
+		onDisk, err := os.ReadFile(filepath.Join(dest, filepath.FromSlash(rel)))
+		if err != nil || !bytes.Equal(embedded, onDisk) {
+			ok = false
+		}
+		return nil
+	})
+	return ok
+}
+
 func extract(root, dest string) error {
 	if err := os.RemoveAll(dest); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return err
 	}
 	return fs.WalkDir(scrcpyFS, root, func(path string, d fs.DirEntry, err error) error {

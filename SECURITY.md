@@ -1,20 +1,56 @@
 # Security Policy
 
-## Scope
+## Supported versions
 
-scrcpy-studio is a local GUI launcher for the `scrcpy` and `adb` executables already installed on the user's system. It does not bundle scrcpy binaries, does not contact the network, does not collect telemetry and does not handle credentials.
+| Version | Supported |
+| ------- | --------- |
+| 0.1.x   | Yes       |
 
-Supported version: `0.1.x`.
+## What the app does
+
+scrcpy-studio is a local desktop GUI (Go/Fyne) that builds command lines for
+`scrcpy`/`adb` and launches them as subprocesses. It contains no accounts,
+no credentials, no telemetry and no update checker: the app itself never
+contacts the network.
+
+Release builds embed the official scrcpy release binaries (`scrcpy`, `adb`,
+`scrcpy-server`, plus platform DLLs on Windows). They are downloaded at
+build time by `scripts/fetch-scrcpy.sh` from the official Genymobile GitHub
+releases and verified against upstream `SHA256SUMS.txt` before embedding.
+At first run the embedded binaries are extracted to the per-user cache
+directory (`scrcpy-studio/<version>/<platform>` under the OS cache dir).
+On later runs the extracted files are re-verified byte-for-byte against the
+embedded copy; a mismatch triggers a fresh extraction. A system `scrcpy`
+on `PATH`, or a path configured in the app settings, can override the
+bundle.
 
 ## Security model
 
-- The app resolves `scrcpy`/`adb` from `PATH` or from the local config file and executes them with argument lists, never through a shell.
-- User-controlled values are constrained before becoming command-line arguments: camera ids come from `scrcpy --list-cameras`, sizes are validated as `WxH`, fps values come from detected lists.
-- Record paths are passed to scrcpy as values; the app does not read, upload or transmit files.
-- Config storage contains only local paths/preferences under the user config directory.
+- Subprocesses are started with argument lists (`exec.Command`), never
+  through a shell, so user input cannot inject shell syntax.
+- User-controlled values are constrained before becoming command-line
+  arguments: camera ids and sizes come from `scrcpy --list-cameras`
+  output, camera sizes must match `WxH`, bitrates must be a number with an
+  optional `K`/`M` suffix, max-size must be a positive integer, and the
+  recording format must be one of the formats scrcpy supports.
+- The config file (`config.json` in the OS user-config dir) stores only
+  local executable paths chosen by the user. Choosing a path means
+  trusting that executable.
+- Record paths are passed to scrcpy as values; the app does not read,
+  upload or transmit recorded files.
+
+Known limitations: the extracted bundle cache is per-user and is verified
+against the embedded binaries, but two instances started at the exact same
+moment during a first-run extraction can interfere with each other. Run a
+single instance.
 
 ## Reporting a vulnerability
 
-While the repository is private, report issues through a private GitHub issue or direct contact with the maintainer. When the project becomes public, use GitHub Security Advisories.
+Please report vulnerabilities privately through
+[GitHub Security Advisories](https://github.com/axpnet/scrcpy-studio/security/advisories/new)
+(a "Report a vulnerability" form is available on the Security tab once the
+repository is public), or contact the maintainer directly.
 
-Please include: affected version/commit, OS, Python version, steps to reproduce, and the observed security impact. Do not include real credentials, private keys or personal device data.
+Please include: affected version/commit, OS, Go version (if built from
+source), steps to reproduce, and the observed security impact. Do not
+include real credentials, private keys or personal device data.

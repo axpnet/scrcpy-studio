@@ -1,21 +1,19 @@
-__pycache__/
-*.py[cod]
-*.egg-info/
-.eggs/
-build/
-dist/
-.pytest_cache/
-.venv/
-venv/
-.mypy_cache/
-.ruff_cache/
-*.log
+# Go build output
+/scrcpy-studio
+/scrcpy-studio.exe
+/bin/
+/dist/
+*.test
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*~
+
+# OS noise
 .DS_Store
 Thumbs.db
-dist/
-build/
-*.spec
-bin/
 
 # Bundled scrcpy binaries, fetched by scripts/fetch-scrcpy.sh
 internal/bundle/third_party/scrcpy/linux-amd64/
