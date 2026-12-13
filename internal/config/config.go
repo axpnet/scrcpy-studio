@@ -12,6 +12,32 @@ import (
 type Config struct {
 	ScrcpyPath string `json:"scrcpy_path"`
 	ADBPath    string `json:"adb_path"`
+	Language   string `json:"language,omitempty"`
+	Theme      string `json:"theme,omitempty"`
+}
+
+// NormalizeLanguage returns s when it is a supported language code
+// ("auto", "en", "it", "es", "fr", "de", "pt", "zh"), otherwise "auto".
+// The empty string is included in the "otherwise" case.
+func NormalizeLanguage(s string) string {
+	switch s {
+	case "auto", "en", "it", "es", "fr", "de", "pt", "zh":
+		return s
+	default:
+		return "auto"
+	}
+}
+
+// NormalizeTheme returns s when it is a supported theme mode
+// ("auto", "dark", "light"), otherwise "auto".
+// The empty string is included in the "otherwise" case.
+func NormalizeTheme(s string) string {
+	switch s {
+	case "auto", "dark", "light":
+		return s
+	default:
+		return "auto"
+	}
 }
 
 func Dir() (string, error) {
@@ -43,10 +69,14 @@ func Load() Config {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}
 	}
+	cfg.Language = NormalizeLanguage(cfg.Language)
+	cfg.Theme = NormalizeTheme(cfg.Theme)
 	return cfg
 }
 
 func Save(cfg Config) error {
+	cfg.Language = NormalizeLanguage(cfg.Language)
+	cfg.Theme = NormalizeTheme(cfg.Theme)
 	dir, err := Dir()
 	if err != nil {
 		return err

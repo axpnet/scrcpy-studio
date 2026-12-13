@@ -15,6 +15,8 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"github.com/axpnet/scrcpy-studio/internal/i18n"
 )
 
 // wirelessController abstracts the adb operations behind the Wi-Fi ADB
@@ -29,7 +31,7 @@ type wirelessController interface {
 // the adb-backed controller, or nil when adb is not available. logf writes
 // to the shared log panel. Background work runs in goroutines and results
 // are applied on the UI thread through state.post.
-func buildWirelessCard(state *appState, newClient func() wirelessController, logf func(string, ...any)) fyne.CanvasObject {
+func buildWirelessCard(state *appState, tr *i18n.Bundle, newClient func() wirelessController, logf func(string, ...any)) fyne.CanvasObject {
 	client := newClient()
 
 	addrEntry := widget.NewEntry()
@@ -42,14 +44,14 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 	led := canvas.NewCircle(ledIdle)
 	ledWrap := container.NewGridWrap(fyne.NewSize(12, 12), led)
 
-	wifiStatus := widget.NewLabel("Collega il telefono via USB e premi Passa a Wi-Fi, oppure inserisci IP:porta.")
+	wifiStatus := widget.NewLabel(tr.T("wireless.hint"))
 	wifiStatus.Wrapping = fyne.TextWrapWord
 
-	switchBtn := widget.NewButtonWithIcon("Passa a Wi-Fi", theme.RadioButtonIcon(), nil)
+	switchBtn := widget.NewButtonWithIcon(tr.T("btn.switch_wifi"), theme.RadioButtonIcon(), nil)
 	switchBtn.Importance = widget.HighImportance
-	connectBtn := widget.NewButtonWithIcon("Connetti", theme.ConfirmIcon(), nil)
+	connectBtn := widget.NewButtonWithIcon(tr.T("btn.connect"), theme.ConfirmIcon(), nil)
 	connectBtn.Importance = widget.HighImportance
-	disconnectBtn := widget.NewButtonWithIcon("Disconnetti", theme.CancelIcon(), nil)
+	disconnectBtn := widget.NewButtonWithIcon(tr.T("btn.disconnect"), theme.CancelIcon(), nil)
 	disconnectBtn.Importance = widget.LowImportance
 
 	connected := false
@@ -65,7 +67,7 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 		if connected {
 			led.FillColor = ledConnected
 			led.Refresh()
-			switchBtn.SetText("Connesso via Wi-Fi")
+			switchBtn.SetText(tr.T("btn.connected_wifi"))
 			switchBtn.SetIcon(theme.ConfirmIcon())
 			switchBtn.Importance = widget.SuccessImportance
 			switchBtn.Disable()
@@ -77,7 +79,7 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 		} else {
 			led.FillColor = ledIdle
 			led.Refresh()
-			switchBtn.SetText("Passa a Wi-Fi")
+			switchBtn.SetText(tr.T("btn.switch_wifi"))
 			switchBtn.SetIcon(theme.RadioButtonIcon())
 			switchBtn.Importance = widget.HighImportance
 			switchBtn.Enable()
@@ -90,7 +92,7 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 	}
 
 	if client == nil {
-		wifiStatus.SetText("adb non trovato: installa adb o usa il bundle integrato per usare la modalita' Wi-Fi.")
+		wifiStatus.SetText(tr.T("wireless.no_adb"))
 		applyState(true)
 		led.FillColor = ledIdle
 		led.Refresh()
@@ -98,11 +100,11 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 		switchBtn.OnTapped = func() {
 			c := newClient()
 			if c == nil {
-				wifiStatus.SetText("adb non trovato.")
+				wifiStatus.SetText(tr.T("wireless.no_adb"))
 				return
 			}
 			applyState(true)
-			wifiStatus.SetText("Attivazione Wi-Fi ADB in corso...")
+			wifiStatus.SetText(tr.T("wireless.enabling"))
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
@@ -111,14 +113,14 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 					if err != nil {
 						connected = false
 						applyState(false)
-						wifiStatus.SetText("Passa a Wi-Fi fallito: " + err.Error())
+						wifiStatus.SetText(tr.T("wireless.enable_failed") + ": " + err.Error())
 						logf("wireless enable failed: %v", err)
 						return
 					}
 					connected = true
 					applyState(false)
 					addrEntry.SetText(addr)
-					wifiStatus.SetText("Connesso via Wi-Fi: " + addr + " (ora puoi scollegare il cavo USB)")
+					wifiStatus.SetText(tr.T("wireless.connected") + ": " + addr)
 					logf("wireless enabled on %s", addr)
 				})
 			}()
@@ -127,11 +129,11 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 		connectBtn.OnTapped = func() {
 			addr := strings.TrimSpace(addrEntry.Text)
 			if addr == "" {
-				wifiStatus.SetText("Inserisci prima un indirizzo IP:porta.")
+				wifiStatus.SetText(tr.T("wireless.enter_addr"))
 				return
 			}
 			applyState(true)
-			wifiStatus.SetText("Connessione a " + addr + " in corso...")
+			wifiStatus.SetText(tr.T("wireless.connecting"))
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
@@ -140,13 +142,13 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 					if err != nil {
 						connected = false
 						applyState(false)
-						wifiStatus.SetText("Connessione a " + addr + " fallita: " + err.Error())
+						wifiStatus.SetText(tr.T("wireless.connect_failed") + ": " + err.Error())
 						logf("connect %s failed: %v", addr, err)
 						return
 					}
 					connected = true
 					applyState(false)
-					wifiStatus.SetText("Connesso a " + addr)
+					wifiStatus.SetText(tr.T("wireless.connected") + ": " + addr)
 					logf("connected to %s", addr)
 				})
 			}()
@@ -155,7 +157,7 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 		disconnectBtn.OnTapped = func() {
 			addr := strings.TrimSpace(addrEntry.Text)
 			if addr == "" {
-				wifiStatus.SetText("Inserisci prima un indirizzo IP:porta.")
+				wifiStatus.SetText(tr.T("wireless.enter_addr"))
 				return
 			}
 			applyState(true)
@@ -166,13 +168,13 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 				state.post(func() {
 					if err != nil {
 						applyState(false)
-						wifiStatus.SetText("Disconnessione da " + addr + " fallita: " + err.Error())
+						wifiStatus.SetText(tr.T("wireless.disconnect_failed") + ": " + err.Error())
 						logf("disconnect %s failed: %v", addr, err)
 						return
 					}
 					connected = false
 					applyState(false)
-					wifiStatus.SetText("Disconnesso da " + addr)
+					wifiStatus.SetText(tr.T("wireless.disconnected") + ": " + addr)
 					logf("disconnected from %s", addr)
 				})
 			}()
@@ -184,11 +186,11 @@ func buildWirelessCard(state *appState, newClient func() wirelessController, log
 	statusRow := container.NewBorder(nil, nil, container.NewCenter(ledWrap), nil, wifiStatus)
 
 	return widget.NewCard(
-		"Wi-Fi ADB (Wireless)",
+		tr.T("card.wireless"),
 		"",
 		container.New(
 			layout.NewCustomPaddedVBoxLayout(10),
-			labeledField("Indirizzo dispositivo (IP:porta)", addrRow),
+			labeledField(tr.T("field.device_addr"), addrRow),
 			actionsRow,
 			statusRow,
 		),
