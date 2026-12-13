@@ -170,7 +170,7 @@ class MainWindow(QMainWindow):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             found = cameras.list_cameras(self.scrcpy_path)
-            self.sizes = cameras.list_camera_sizes(self.scrcpy_path)
+            self.sizes = cameras.list_camera_sizes(self.scrcpy_path) if found else {}
         except Exception as exc:  # noqa: BLE001
             self.lbl_status.setText("Rilevamento fotocamere fallito")
             self.append_log(f"camera detect failed: {exc}")
