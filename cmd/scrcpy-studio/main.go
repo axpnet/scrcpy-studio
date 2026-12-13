@@ -1,11 +1,13 @@
+// Copyright (c) 2026 axpnet
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package main
 
 import (
 	"fmt"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -19,48 +21,118 @@ import (
 
 var version = "dev"
 
+// appState is mutated only on the Fyne UI thread (background goroutines
+// funnel updates through post).
+type appState struct {
+	scrcpyPath string
+	adbPath    string
+	source     string
+	session    *scrcpy.Session
+
+	closed atomic.Bool
+
+	// sessionLabel is the human label of the running session ("display",
+	// "camera"); empty when no session is active. stopping marks a
+	// user-requested stop so the Wait goroutine does not report the
+	// resulting SIGKILL as an error.
+	sessionLabel string
+	stopping     bool
+
+	// refreshStatus rewrites the toolchain status label; assigned in
+	// main once the label exists. May be treated as optional by helpers.
+	refreshStatus func()
+}
+
+// post runs fn on the Fyne UI thread, unless the window has been closed.
+// Background goroutines (session output, Wait, camera detection) must go
+// through post instead of fyne.Do directly: after the window closes,
+// fyne.Do on a draining driver runs fn inline on the calling goroutine,
+// which would mutate widgets off the UI thread.
+func (s *appState) post(fn func()) {
+	if s.closed.Load() {
+		return
+	}
+	fyne.Do(func() {
+		if !s.closed.Load() {
+			fn()
+		}
+	})
+}
+
+type buttonPair struct {
+	launch *widget.Button
+	stop   *widget.Button
+}
+
 func main() {
 	a := app.New()
 	w := a.NewWindow("scrcpy-studio " + version)
 	w.Resize(fyne.NewSize(980, 720))
 
-	cfg := config.Load()
-	scrcpyPath, adbPath, source := "", "", ""
-	if tc, err := bundle.Resolve(cfg.ScrcpyPath, cfg.ADBPath); err == nil {
-		scrcpyPath, adbPath = tc.ScrcpyPath, tc.ADBPath
-		source = tc.Source
+	state := &appState{}
+	applyToolchain := func(tc *bundle.Toolchain) {
+		state.scrcpyPath = tc.ScrcpyPath
+		state.adbPath = tc.ADBPath
+		state.source = tc.Source
 		if tc.Version != "" && tc.Version != "unknown" {
-			source += " v" + tc.Version
+			state.source += " v" + tc.Version
 		}
 	}
+	startCfg := config.Load()
+	if tc, err := bundle.Resolve(startCfg.ScrcpyPath, startCfg.ADBPath); err == nil {
+		applyToolchain(tc)
+	}
 
-	sourceLabel := dash(source)
-	status := widget.NewLabel(fmt.Sprintf("scrcpy: %s [%s] | adb: %s", dash(scrcpyPath), sourceLabel, dash(adbPath)))
+	status := widget.NewLabel("")
+	refreshStatus := func() {
+		text := fmt.Sprintf("scrcpy: %s [%s] | adb: %s", dash(state.scrcpyPath), dash(state.source), dash(state.adbPath))
+		if state.sessionLabel != "" {
+			text = "Attiva: " + state.sessionLabel + " | " + text
+		}
+		status.SetText(text)
+	}
+	state.refreshStatus = refreshStatus
+	refreshStatus()
+
 	log := widget.NewMultiLineEntry()
 	log.Disable()
-
-	var active *exec.Cmd
-	setRunning := func(running bool) {}
-
 	logf := func(format string, args ...any) {
 		log.SetText(log.Text + "\n" + fmt.Sprintf(format, args...))
 	}
 
-	displayTab := buildDisplayTab(scrcpyPath, logf, func(args []string, label string) *exec.Cmd {
-		return active
-	}, &active, setRunning, status)
+	var pairs []*buttonPair
+	register := func(launch, stop *widget.Button) {
+		pairs = append(pairs, &buttonPair{launch: launch, stop: stop})
+	}
+	setRunning := func(running bool) {
+		for _, p := range pairs {
+			if running {
+				p.launch.Disable()
+				p.stop.Enable()
+			} else {
+				p.launch.Enable()
+				p.stop.Disable()
+			}
+		}
+	}
 
-	cameraTab := buildCameraTab(scrcpyPath, logf, &active, setRunning, status)
+	displayTab := buildDisplayTab(state, logf, setRunning, register, status)
+	cameraTab := buildCameraTab(state, logf, setRunning, register, status)
+	settingsTab := buildSettingsTab(state, applyToolchain, logf, refreshStatus)
 
 	tabs := container.NewAppTabs(
 		container.NewTabItem("Schermo", displayTab),
 		container.NewTabItem("Fotocamera", cameraTab),
+		container.NewTabItem("Impostazioni", settingsTab),
 	)
 
 	top := container.NewHBox(status)
 	content := container.NewVBox(top, tabs, log)
 	w.SetContent(content)
-	w.SetOnClosed(func() { scrcpy.Stop(active) })
+	w.SetOnClosed(func() {
+		state.closed.Store(true)
+		state.session.Stop()
+	})
 	w.ShowAndRun()
 }
 
@@ -71,16 +143,12 @@ func dash(s string) string {
 	return s
 }
 
-func recordFormat(path string) string {
-	return strings.TrimPrefix(filepath.Ext(path), ".")
-}
-
 func intOrZero(s string) int {
 	n, _ := strconv.Atoi(strings.TrimSpace(s))
 	return n
 }
 
-func buildDisplayTab(scrcpyPath string, logf func(string, ...any), getActive func([]string, string) *exec.Cmd, active **exec.Cmd, setRunning func(bool), status *widget.Label) fyne.CanvasObject {
+func buildDisplayTab(state *appState, logf func(string, ...any), setRunning func(bool), register func(*widget.Button, *widget.Button), status *widget.Label) fyne.CanvasObject {
 	fullscreen := widget.NewCheck("Fullscreen", nil)
 	turnOff := widget.NewCheck("Spegni schermo telefono", nil)
 	awake := widget.NewCheck("Mantieni sveglio", nil)
@@ -107,7 +175,8 @@ func buildDisplayTab(scrcpyPath string, logf func(string, ...any), getActive fun
 
 	var launchBtn, stopBtn *widget.Button
 	launchBtn = widget.NewButton("Avvia", func() {
-		args := scrcpy.DisplayArgs(scrcpy.DisplayOptions{
+		recordPath := strings.TrimSpace(record.Text)
+		args, err := scrcpy.DisplayArgs(scrcpy.DisplayOptions{
 			Fullscreen:    fullscreen.Checked,
 			TurnScreenOff: turnOff.Checked,
 			StayAwake:     awake.Checked,
@@ -115,29 +184,25 @@ func buildDisplayTab(scrcpyPath string, logf func(string, ...any), getActive fun
 			VideoBitRate:  strings.TrimSpace(bitrate.Text),
 			MaxFPS:        intOrZero(maxFPS.Text),
 			MaxSize:       strings.TrimSpace(maxSize.Text),
-			Record:        strings.TrimSpace(record.Text),
-			RecordFormat:  recordFormat(strings.TrimSpace(record.Text)),
+			Record:        recordPath,
+			RecordFormat:  scrcpy.RecordFormatForPath(recordPath),
 		})
-		startProcess(scrcpyPath, args, "display", active, setRunning, status, logf, &launchBtn, &stopBtn)
-	})
-	stopBtn = widget.NewButton("Ferma", func() {
-		scrcpy.Stop(*active)
-		*active = nil
-		setRunning(false)
-		if launchBtn != nil {
-			launchBtn.Enable()
+		if err != nil {
+			// Keep the status label showing the toolchain; the log
+			// carries the actual validation error.
+			logf("invalid display args: %v", err)
+			return
 		}
-		if stopBtn != nil {
-			stopBtn.Disable()
-		}
-		logf("stop requested")
+		startProcess(state, args, "display", setRunning, status, logf)
 	})
+	stopBtn = widget.NewButton("Ferma", func() { stopSession(state, logf) })
 	stopBtn.Disable()
+	register(launchBtn, stopBtn)
 	form.AppendItem(widget.NewFormItem("", container.NewHBox(launchBtn, stopBtn)))
 	return container.NewVBox(form)
 }
 
-func buildCameraTab(scrcpyPath string, logf func(string, ...any), active **exec.Cmd, setRunning func(bool), status *widget.Label) fyne.CanvasObject {
+func buildCameraTab(state *appState, logf func(string, ...any), setRunning func(bool), register func(*widget.Button, *widget.Button), status *widget.Label) fyne.CanvasObject {
 	camSelect := widget.NewSelect([]string{}, nil)
 	sizeSelect := widget.NewSelect([]string{}, nil)
 	fpsSelect := widget.NewSelect([]string{}, nil)
@@ -230,36 +295,48 @@ func buildCameraTab(scrcpyPath string, logf func(string, ...any), active **exec.
 		}
 	}
 
-	detect := widget.NewButton("Rileva fotocamere", func() {
-		if scrcpyPath == "" {
+	var detectBtn *widget.Button
+	detectBtn = widget.NewButton("Rileva fotocamere", func() {
+		path := state.scrcpyPath
+		if path == "" {
 			status.SetText("scrcpy non trovato")
 			return
 		}
 		status.SetText("Rilevo fotocamere...")
-		found, err := scrcpy.ListCameras(scrcpyPath)
-		if err != nil {
-			status.SetText("Rilevamento fallito")
-			logf("camera detect failed: %v", err)
-			return
-		}
-		cams = found
-		sizes = map[int]scrcpy.CameraSizes{}
-		if len(found) > 0 {
-			if s, err := scrcpy.ListCameraSizes(scrcpyPath); err == nil {
-				sizes = s
+		detectBtn.Disable()
+		// Detection can take seconds (adb round-trips); keep it off the
+		// UI thread and funnel results back with fyne.Do.
+		go func() {
+			found, err := scrcpy.ListCameras(path)
+			foundSizes := map[int]scrcpy.CameraSizes{}
+			if err == nil && len(found) > 0 {
+				if s, serr := scrcpy.ListCameraSizes(path); serr == nil {
+					foundSizes = s
+				}
 			}
-		}
-		camItems = camItems[:0]
-		for _, c := range found {
-			camItems = append(camItems, fmt.Sprintf("id=%d %s %dx%d", c.ID, c.Facing, c.Width, c.Height))
-		}
-		camSelect.Options = camItems
-		status.SetText(fmt.Sprintf("Fotocamere: %d", len(found)))
-		logf("cameras: %v", found)
-		if len(camItems) > 0 {
-			camSelect.SetSelected(camItems[0])
-			populateSizes(found[0].ID)
-		}
+			state.post(func() {
+				detectBtn.Enable()
+				if state.refreshStatus != nil {
+					state.refreshStatus()
+				}
+				if err != nil {
+					logf("camera detect failed: %v", err)
+					return
+				}
+				cams = found
+				sizes = foundSizes
+				camItems = camItems[:0]
+				for _, c := range found {
+					camItems = append(camItems, fmt.Sprintf("id=%d %s %dx%d", c.ID, c.Facing, c.Width, c.Height))
+				}
+				camSelect.Options = camItems
+				logf("cameras: %v", found)
+				if len(camItems) > 0 {
+					camSelect.SetSelected(camItems[0])
+					populateSizes(found[0].ID)
+				}
+			})
+		}()
 	})
 
 	var launchBtn, stopBtn *widget.Button
@@ -270,6 +347,7 @@ func buildCameraTab(scrcpyPath string, logf func(string, ...any), active **exec.
 				cameraID = cams[i].ID
 			}
 		}
+		recordPath := strings.TrimSpace(record.Text)
 		args, err := scrcpy.CameraArgs(scrcpy.CameraOptions{
 			CameraID:     cameraID,
 			Size:         strings.TrimSpace(sizeSelect.Selected),
@@ -277,32 +355,22 @@ func buildCameraTab(scrcpyPath string, logf func(string, ...any), active **exec.
 			HighSpeed:    highSpeed.Checked,
 			Torch:        torch.Checked,
 			VideoBitRate: strings.TrimSpace(bitrate.Text),
-			Record:       strings.TrimSpace(record.Text),
-			RecordFormat: recordFormat(strings.TrimSpace(record.Text)),
+			Record:       recordPath,
+			RecordFormat: scrcpy.RecordFormatForPath(recordPath),
 		})
 		if err != nil {
 			logf("invalid camera args: %v", err)
 			return
 		}
-		startProcess(scrcpyPath, args, "camera", active, setRunning, status, logf, &launchBtn, &stopBtn)
+		startProcess(state, args, "camera", setRunning, status, logf)
 	})
-	stopBtn = widget.NewButton("Ferma", func() {
-		scrcpy.Stop(*active)
-		*active = nil
-		setRunning(false)
-		if launchBtn != nil {
-			launchBtn.Enable()
-		}
-		if stopBtn != nil {
-			stopBtn.Disable()
-		}
-		logf("stop requested")
-	})
+	stopBtn = widget.NewButton("Ferma", func() { stopSession(state, logf) })
 	stopBtn.Disable()
+	register(launchBtn, stopBtn)
 
 	form := widget.NewForm(
 		widget.NewFormItem("Fotocamera", camSelect),
-		widget.NewFormItem("Rilevamento", detect),
+		widget.NewFormItem("Rilevamento", detectBtn),
 		widget.NewFormItem("Risoluzione", sizeSelect),
 		widget.NewFormItem("FPS", fpsSelect),
 		widget.NewFormItem("", highSpeed),
@@ -314,28 +382,102 @@ func buildCameraTab(scrcpyPath string, logf func(string, ...any), active **exec.
 	return container.NewVBox(form)
 }
 
-func startProcess(scrcpyPath string, args []string, label string, active **exec.Cmd, setRunning func(bool), status *widget.Label, logf func(string, ...any), launchBtn, stopBtn **widget.Button) {
-	if scrcpyPath == "" {
+func buildSettingsTab(state *appState, applyToolchain func(*bundle.Toolchain), logf func(string, ...any), refreshStatus func()) fyne.CanvasObject {
+	cfg := config.Load()
+	scrcpyEntry := widget.NewEntry()
+	scrcpyEntry.SetText(cfg.ScrcpyPath)
+	scrcpyEntry.SetPlaceHolder("vuoto = bundle integrato, poi PATH")
+	adbEntry := widget.NewEntry()
+	adbEntry.SetText(cfg.ADBPath)
+	adbEntry.SetPlaceHolder("vuoto = bundle integrato / accanto a scrcpy")
+
+	hint := widget.NewLabel("Lascia entrambi vuoti per usare scrcpy integrato (build di release) o scrcpy di sistema nel PATH. Le modifiche valgono dal prossimo avvio.")
+	hint.Wrapping = fyne.TextWrapWord
+	saved := widget.NewLabel("")
+
+	saveBtn := widget.NewButton("Salva", func() {
+		newCfg := config.Config{
+			ScrcpyPath: strings.TrimSpace(scrcpyEntry.Text),
+			ADBPath:    strings.TrimSpace(adbEntry.Text),
+		}
+		if err := config.Save(newCfg); err != nil {
+			saved.SetText("Salvataggio fallito: " + err.Error())
+			logf("config save failed: %v", err)
+			return
+		}
+		if tc, err := bundle.Resolve(newCfg.ScrcpyPath, newCfg.ADBPath); err == nil {
+			applyToolchain(tc)
+		} else {
+			state.scrcpyPath = ""
+			state.adbPath = ""
+			state.source = ""
+			logf("resolve failed: %v", err)
+		}
+		refreshStatus()
+		saved.SetText("Impostazioni salvate")
+	})
+
+	form := widget.NewForm(
+		widget.NewFormItem("Percorso scrcpy", scrcpyEntry),
+		widget.NewFormItem("Percorso adb", adbEntry),
+		widget.NewFormItem("", saveBtn),
+	)
+	return container.NewVBox(form, hint, saved)
+}
+
+func stopSession(state *appState, logf func(string, ...any)) {
+	if state.session == nil {
+		return
+	}
+	state.stopping = true
+	state.session.Stop()
+	logf("stop requested")
+	// state.session is cleared (and the buttons re-enabled) by the Wait
+	// goroutine in startProcess once the process has actually exited.
+}
+
+func startProcess(state *appState, args []string, label string, setRunning func(bool), status *widget.Label, logf func(string, ...any)) {
+	if state.scrcpyPath == "" {
 		status.SetText("scrcpy non trovato")
 		return
 	}
-	if *active != nil {
+	if state.session != nil {
 		logf("una sessione e' gia' attiva")
 		return
 	}
-	cmd, err := scrcpy.Start(scrcpyPath, args)
+	onOutput := func(line string) {
+		state.post(func() { logf("%s", line) })
+	}
+	session, err := scrcpy.Start(state.scrcpyPath, args, onOutput)
 	if err != nil {
 		logf("start failed: %v", err)
 		return
 	}
-	*active = cmd
+	state.session = session
+	state.sessionLabel = label
+	state.stopping = false
 	setRunning(true)
-	status.SetText("Avviato: " + label)
+	if state.refreshStatus != nil {
+		state.refreshStatus()
+	}
 	logf("$ scrcpy %s", strings.Join(args, " "))
-	if launchBtn != nil && *launchBtn != nil {
-		(*launchBtn).Disable()
-	}
-	if stopBtn != nil && *stopBtn != nil {
-		(*stopBtn).Enable()
-	}
+	go func() {
+		err := session.Wait()
+		state.post(func() {
+			state.session = nil
+			state.sessionLabel = ""
+			setRunning(false)
+			if state.stopping {
+				logf("scrcpy fermato")
+			} else if err != nil {
+				logf("scrcpy exited: %v", err)
+			} else {
+				logf("scrcpy exited")
+			}
+			state.stopping = false
+			if state.refreshStatus != nil {
+				state.refreshStatus()
+			}
+		})
+	}()
 }

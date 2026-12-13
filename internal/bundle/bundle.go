@@ -1,9 +1,14 @@
+// Copyright (c) 2026 axpnet
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package bundle
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -54,11 +59,6 @@ func manifestVersion() string {
 	return m.ScrcpyVersion
 }
 
-func bundledEmbedded() bool {
-	_, err := fs.Stat(scrcpyFS, bundleRoot+"/"+platformDir())
-	return err == nil
-}
-
 func bundledDir() (string, error) {
 	pdir := platformDir()
 	root := bundleRoot + "/" + pdir
@@ -72,7 +72,10 @@ func bundledDir() (string, error) {
 	}
 	dest := filepath.Join(cacheBase, "scrcpy-studio", version, pdir)
 	marker := filepath.Join(dest, ".complete")
-	if _, err := os.Stat(marker); err == nil {
+	// The marker alone is not trusted: a tampered or partially deleted
+	// cache must never be executed blindly. Re-verify the extracted files
+	// against the embedded copy and re-extract on any mismatch.
+	if _, err := os.Stat(marker); err == nil && verifyExtracted(root, dest) {
 		return dest, nil
 	}
 	if err := extract(root, dest); err != nil {
@@ -84,11 +87,65 @@ func bundledDir() (string, error) {
 	return dest, nil
 }
 
+// verifyExtracted reports whether dest contains exactly the embedded
+// files under root, with identical contents: every embedded file must be
+// present unchanged, and no extra file may be present (an extra DLL next
+// to scrcpy.exe would be picked up by the Windows DLL search order).
+// The .complete marker is the only tolerated extra file.
+func verifyExtracted(root, dest string) bool {
+	embedded := map[string]bool{}
+	ok := true
+	_ = fs.WalkDir(scrcpyFS, root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			ok = false
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel := strings.TrimPrefix(path, root+"/")
+		embedded[rel] = true
+		data, err := fs.ReadFile(scrcpyFS, path)
+		if err != nil {
+			ok = false
+			return nil
+		}
+		onDisk, err := os.ReadFile(filepath.Join(dest, filepath.FromSlash(rel)))
+		if err != nil || !bytes.Equal(data, onDisk) {
+			ok = false
+		}
+		return nil
+	})
+	if !ok {
+		return false
+	}
+	_ = filepath.WalkDir(dest, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			ok = false
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(dest, path)
+		if err != nil {
+			ok = false
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if rel != ".complete" && !embedded[rel] {
+			ok = false
+		}
+		return nil
+	})
+	return ok
+}
+
 func extract(root, dest string) error {
 	if err := os.RemoveAll(dest); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return err
 	}
 	return fs.WalkDir(scrcpyFS, root, func(path string, d fs.DirEntry, err error) error {
@@ -134,6 +191,9 @@ func resolveADB(custom, dir string) string {
 
 func Resolve(customScrcpy, customADB string) (*Toolchain, error) {
 	if customScrcpy != "" {
+		if st, err := os.Stat(customScrcpy); err != nil || st.IsDir() {
+			return nil, fmt.Errorf("scrcpy non trovato: %s", customScrcpy)
+		}
 		dir := filepath.Dir(customScrcpy)
 		return &Toolchain{
 			Dir:        dir,
@@ -165,8 +225,4 @@ func Resolve(customScrcpy, customADB string) (*Toolchain, error) {
 		}, nil
 	}
 	return nil, errors.New("scrcpy non trovato: nessun bundle integrato e nessun eseguibile nel PATH")
-}
-
-func Bundled() bool {
-	return bundledEmbedded()
 }

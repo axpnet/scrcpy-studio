@@ -1,13 +1,22 @@
+// Copyright (c) 2026 axpnet
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package scrcpy
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 )
 
 type Camera struct {
@@ -61,19 +70,55 @@ type CameraOptions struct {
 	Extra        []string
 }
 
+// captureTimeout bounds --list-cameras / --list-camera-sizes invocations so
+// a wedged scrcpy/adb cannot block the UI forever.
+var captureTimeout = 30 * time.Second
+
 var (
 	cameraRe     = regexp.MustCompile(`--camera-id=(\d+)\s+\(([^,]+),\s*(\d+)x(\d+),\s*fps=\{([^}]*)\}`)
 	sizeHeaderRe = regexp.MustCompile(`--camera-id=(\d+)`)
 	sizeRe       = regexp.MustCompile(`^\s*-\s*(\d+)x(\d+)(?:\s*\(fps=\{([^}]*)\}\))?`)
 	cameraSizeRe = regexp.MustCompile(`^\d+x\d+$`)
+	// scrcpy parses the bit rate as an integer with an optional K/M
+	// suffix only: decimals ("8.5M") and G are rejected by scrcpy itself.
+	bitRateRe = regexp.MustCompile(`^\d+[KMkm]?$`)
+	maxSizeRe = regexp.MustCompile(`^\d+$`)
 )
 
+// recordFormats are the values scrcpy accepts for --record-format
+// (see `scrcpy --help`). Formats outside this list (e.g. mov) are left to
+// scrcpy to infer from the recording file extension.
+var recordFormats = map[string]bool{
+	"mp4": true, "mkv": true, "m4a": true, "mka": true,
+	"opus": true, "aac": true, "flac": true, "wav": true,
+}
+
+var cameraFacings = map[string]bool{
+	"back": true, "front": true, "external": true,
+}
+
+// RecordFormatForPath returns the --record-format value to pass for a
+// recording path, or "" when scrcpy should infer the format itself.
+func RecordFormatForPath(path string) string {
+	ext := strings.TrimPrefix(filepath.Ext(path), ".")
+	if recordFormats[strings.ToLower(ext)] {
+		return strings.ToLower(ext)
+	}
+	return ""
+}
+
 func runCapture(name string, args ...string) (string, string, error) {
-	cmd := exec.Command(name, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), captureTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		return stdout.String(), stderr.String(),
+			fmt.Errorf("%s timed out after %s", name, captureTimeout)
+	}
 	return stdout.String(), stderr.String(), err
 }
 
@@ -182,7 +227,42 @@ func intFlag(flag string, value int) []string {
 	return []string{fmt.Sprintf("%s=%d", flag, value)}
 }
 
-func DisplayArgs(o DisplayOptions) []string {
+func validateBitRate(value string) error {
+	if value != "" && !bitRateRe.MatchString(value) {
+		return fmt.Errorf("invalid video bit rate %q (expected e.g. 8M)", value)
+	}
+	return nil
+}
+
+func validateRecord(recordPath, format string) error {
+	if format != "" {
+		if recordPath == "" {
+			return fmt.Errorf("record format %q requires a record path", format)
+		}
+		if !recordFormats[strings.ToLower(format)] {
+			return fmt.Errorf("invalid record format %q", format)
+		}
+	}
+	return nil
+}
+
+func DisplayArgs(o DisplayOptions) ([]string, error) {
+	if err := validateBitRate(o.VideoBitRate); err != nil {
+		return nil, err
+	}
+	if o.MaxSize != "" {
+		// scrcpy accepts 0 (unlimited) up to 65535.
+		n, err := strconv.Atoi(o.MaxSize)
+		if !maxSizeRe.MatchString(o.MaxSize) || err != nil || n < 0 || n > 65535 {
+			return nil, fmt.Errorf("invalid max size %q (expected an integer between 0 and 65535)", o.MaxSize)
+		}
+	}
+	if o.MaxFPS < 0 {
+		return nil, fmt.Errorf("invalid max fps %d (expected a positive integer or 0)", o.MaxFPS)
+	}
+	if err := validateRecord(o.Record, o.RecordFormat); err != nil {
+		return nil, err
+	}
 	args := []string{}
 	args = append(args, switchArgs(o.Fullscreen, "--fullscreen")...)
 	args = append(args, switchArgs(o.TurnScreenOff, "--turn-screen-off")...)
@@ -194,12 +274,24 @@ func DisplayArgs(o DisplayOptions) []string {
 	args = append(args, flagArgs("--record", o.Record)...)
 	args = append(args, flagArgs("--record-format", o.RecordFormat)...)
 	args = append(args, o.Extra...)
-	return args
+	return args, nil
 }
 
 func CameraArgs(o CameraOptions) ([]string, error) {
 	if o.Size != "" && !cameraSizeRe.MatchString(o.Size) {
 		return nil, fmt.Errorf("invalid camera size: %s", o.Size)
+	}
+	if o.Facing != "" && !cameraFacings[o.Facing] {
+		return nil, fmt.Errorf("invalid camera facing %q (expected back, front or external)", o.Facing)
+	}
+	if err := validateBitRate(o.VideoBitRate); err != nil {
+		return nil, err
+	}
+	if o.FPS < 0 {
+		return nil, fmt.Errorf("invalid camera fps %d (expected a positive integer or 0)", o.FPS)
+	}
+	if err := validateRecord(o.Record, o.RecordFormat); err != nil {
+		return nil, err
 	}
 	args := []string{"--video-source=camera"}
 	if o.CameraID >= 0 {
@@ -220,16 +312,82 @@ func CameraArgs(o CameraOptions) ([]string, error) {
 	return args, nil
 }
 
-func Start(scrcpy string, args []string) (*exec.Cmd, error) {
-	cmd := exec.Command(scrcpy, args...)
+// outputDrainGrace bounds how long Wait() keeps collecting output after
+// the process has exited. A grandchild (e.g. adb spawned by scrcpy) may
+// inherit the pipes and hold them open; without a bound, Wait() could
+// block forever on readers that never see EOF.
+var outputDrainGrace = 2 * time.Second
+
+// Session is a running scrcpy process with its stdout/stderr being
+// forwarded line-by-line to onOutput.
+type Session struct {
+	cmd      *exec.Cmd
+	readers  sync.WaitGroup
+	finished atomic.Bool
+}
+
+// Start launches scrcpy with args. If onOutput is non-nil, output lines
+// from both stdout and stderr are delivered to it from background
+// goroutines; callers must not assume any particular goroutine. If
+// onOutput is nil the child output is discarded.
+func Start(name string, args []string, onOutput func(line string)) (*Session, error) {
+	cmd := exec.Command(name, args...)
+	s := &Session{cmd: cmd}
+	if onOutput == nil {
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		return s, nil
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return cmd, nil
+	for _, r := range []interface{ Read([]byte) (int, error) }{stdout, stderr} {
+		s.readers.Add(1)
+		go func(r interface{ Read([]byte) (int, error) }) {
+			defer s.readers.Done()
+			sc := bufio.NewScanner(r)
+			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+			for sc.Scan() {
+				if !s.finished.Load() {
+					onOutput(sc.Text())
+				}
+			}
+		}(r)
+	}
+	return s, nil
 }
 
-func Stop(cmd *exec.Cmd) {
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+// Stop terminates the process. Wait returns afterwards.
+func (s *Session) Stop() {
+	if s != nil && s.cmd != nil && s.cmd.Process != nil {
+		_ = s.cmd.Process.Kill()
 	}
+}
+
+// Wait blocks until the process exits and the forwarded output has been
+// drained (bounded by outputDrainGrace, see its documentation), then
+// returns the process exit error (nil for a clean exit). Output arriving
+// after Wait returns is no longer forwarded.
+func (s *Session) Wait() error {
+	err := s.cmd.Wait()
+	drained := make(chan struct{})
+	go func() {
+		s.readers.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(outputDrainGrace):
+	}
+	s.finished.Store(true)
+	return err
 }
