@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -21,12 +22,34 @@ import (
 var version = "dev"
 
 // appState is mutated only on the Fyne UI thread (background goroutines
-// funnel updates through fyne.Do).
+// funnel updates through post).
 type appState struct {
 	scrcpyPath string
 	adbPath    string
 	source     string
 	session    *scrcpy.Session
+
+	closed atomic.Bool
+
+	// refreshStatus rewrites the toolchain status label; assigned in
+	// main once the label exists. May be treated as optional by helpers.
+	refreshStatus func()
+}
+
+// post runs fn on the Fyne UI thread, unless the window has been closed.
+// Background goroutines (session output, Wait, camera detection) must go
+// through post instead of fyne.Do directly: after the window closes,
+// fyne.Do on a draining driver runs fn inline on the calling goroutine,
+// which would mutate widgets off the UI thread.
+func (s *appState) post(fn func()) {
+	if s.closed.Load() {
+		return
+	}
+	fyne.Do(func() {
+		if !s.closed.Load() {
+			fn()
+		}
+	})
 }
 
 type buttonPair struct {
@@ -57,6 +80,7 @@ func main() {
 	refreshStatus := func() {
 		status.SetText(fmt.Sprintf("scrcpy: %s [%s] | adb: %s", dash(state.scrcpyPath), dash(state.source), dash(state.adbPath)))
 	}
+	state.refreshStatus = refreshStatus
 	refreshStatus()
 
 	log := widget.NewMultiLineEntry()
@@ -94,7 +118,10 @@ func main() {
 	top := container.NewHBox(status)
 	content := container.NewVBox(top, tabs, log)
 	w.SetContent(content)
-	w.SetOnClosed(func() { state.session.Stop() })
+	w.SetOnClosed(func() {
+		state.closed.Store(true)
+		state.session.Stop()
+	})
 	w.ShowAndRun()
 }
 
@@ -150,7 +177,8 @@ func buildDisplayTab(state *appState, logf func(string, ...any), setRunning func
 			RecordFormat:  scrcpy.RecordFormatForPath(recordPath),
 		})
 		if err != nil {
-			status.SetText("Argomenti non validi")
+			// Keep the status label showing the toolchain; the log
+			// carries the actual validation error.
 			logf("invalid display args: %v", err)
 			return
 		}
@@ -275,7 +303,7 @@ func buildCameraTab(state *appState, logf func(string, ...any), setRunning func(
 					foundSizes = s
 				}
 			}
-			fyne.Do(func() {
+			state.post(func() {
 				detectBtn.Enable()
 				if err != nil {
 					status.SetText("Rilevamento fallito")
@@ -319,7 +347,6 @@ func buildCameraTab(state *appState, logf func(string, ...any), setRunning func(
 			RecordFormat: scrcpy.RecordFormatForPath(recordPath),
 		})
 		if err != nil {
-			status.SetText("Argomenti non validi")
 			logf("invalid camera args: %v", err)
 			return
 		}
@@ -406,7 +433,7 @@ func startProcess(state *appState, args []string, label string, setRunning func(
 		return
 	}
 	onOutput := func(line string) {
-		fyne.Do(func() { logf("%s", line) })
+		state.post(func() { logf("%s", line) })
 	}
 	session, err := scrcpy.Start(state.scrcpyPath, args, onOutput)
 	if err != nil {
@@ -419,7 +446,7 @@ func startProcess(state *appState, args []string, label string, setRunning func(
 	logf("$ scrcpy %s", strings.Join(args, " "))
 	go func() {
 		err := session.Wait()
-		fyne.Do(func() {
+		state.post(func() {
 			state.session = nil
 			setRunning(false)
 			if err != nil {
@@ -427,7 +454,9 @@ func startProcess(state *appState, args []string, label string, setRunning func(
 			} else {
 				logf("scrcpy exited")
 			}
-			status.SetText("Sessione terminata")
+			if state.refreshStatus != nil {
+				state.refreshStatus()
+			}
 		})
 	}()
 }

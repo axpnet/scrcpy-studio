@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -78,8 +79,9 @@ var (
 	sizeHeaderRe = regexp.MustCompile(`--camera-id=(\d+)`)
 	sizeRe       = regexp.MustCompile(`^\s*-\s*(\d+)x(\d+)(?:\s*\(fps=\{([^}]*)\}\))?`)
 	cameraSizeRe = regexp.MustCompile(`^\d+x\d+$`)
-	// scrcpy accepts a plain bits/s integer with an optional K/M suffix.
-	bitRateRe = regexp.MustCompile(`^\d+(\.\d+)?[KMkm]?$`)
+	// scrcpy parses the bit rate as an integer with an optional K/M
+	// suffix only: decimals ("8.5M") and G are rejected by scrcpy itself.
+	bitRateRe = regexp.MustCompile(`^\d+[KMkm]?$`)
 	maxSizeRe = regexp.MustCompile(`^\d+$`)
 )
 
@@ -249,9 +251,10 @@ func DisplayArgs(o DisplayOptions) ([]string, error) {
 		return nil, err
 	}
 	if o.MaxSize != "" {
+		// scrcpy accepts 0 (unlimited) up to 65535.
 		n, err := strconv.Atoi(o.MaxSize)
-		if !maxSizeRe.MatchString(o.MaxSize) || err != nil || n <= 0 {
-			return nil, fmt.Errorf("invalid max size %q (expected a positive integer)", o.MaxSize)
+		if !maxSizeRe.MatchString(o.MaxSize) || err != nil || n < 0 || n > 65535 {
+			return nil, fmt.Errorf("invalid max size %q (expected an integer between 0 and 65535)", o.MaxSize)
 		}
 	}
 	if err := validateRecord(o.Record, o.RecordFormat); err != nil {
@@ -303,18 +306,33 @@ func CameraArgs(o CameraOptions) ([]string, error) {
 	return args, nil
 }
 
+// outputDrainGrace bounds how long Wait() keeps collecting output after
+// the process has exited. A grandchild (e.g. adb spawned by scrcpy) may
+// inherit the pipes and hold them open; without a bound, Wait() could
+// block forever on readers that never see EOF.
+var outputDrainGrace = 2 * time.Second
+
 // Session is a running scrcpy process with its stdout/stderr being
 // forwarded line-by-line to onOutput.
 type Session struct {
-	cmd     *exec.Cmd
-	readers sync.WaitGroup
+	cmd      *exec.Cmd
+	readers  sync.WaitGroup
+	finished atomic.Bool
 }
 
-// Start launches scrcpy with args. Output lines from both stdout and
-// stderr are delivered to onOutput (which may be nil) from background
-// goroutines; callers must not assume any particular goroutine.
+// Start launches scrcpy with args. If onOutput is non-nil, output lines
+// from both stdout and stderr are delivered to it from background
+// goroutines; callers must not assume any particular goroutine. If
+// onOutput is nil the child output is discarded.
 func Start(name string, args []string, onOutput func(line string)) (*Session, error) {
 	cmd := exec.Command(name, args...)
+	s := &Session{cmd: cmd}
+	if onOutput == nil {
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		return s, nil
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -326,19 +344,18 @@ func Start(name string, args []string, onOutput func(line string)) (*Session, er
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	s := &Session{cmd: cmd}
-	if onOutput != nil {
-		for _, r := range []interface{ Read([]byte) (int, error) }{stdout, stderr} {
-			s.readers.Add(1)
-			go func(r interface{ Read([]byte) (int, error) }) {
-				defer s.readers.Done()
-				sc := bufio.NewScanner(r)
-				sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-				for sc.Scan() {
+	for _, r := range []interface{ Read([]byte) (int, error) }{stdout, stderr} {
+		s.readers.Add(1)
+		go func(r interface{ Read([]byte) (int, error) }) {
+			defer s.readers.Done()
+			sc := bufio.NewScanner(r)
+			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+			for sc.Scan() {
+				if !s.finished.Load() {
 					onOutput(sc.Text())
 				}
-			}(r)
-		}
+			}
+		}(r)
 	}
 	return s, nil
 }
@@ -350,10 +367,21 @@ func (s *Session) Stop() {
 	}
 }
 
-// Wait blocks until the process exits and all forwarded output has been
-// delivered, then returns the process exit error (nil for a clean exit).
+// Wait blocks until the process exits and the forwarded output has been
+// drained (bounded by outputDrainGrace, see its documentation), then
+// returns the process exit error (nil for a clean exit). Output arriving
+// after Wait returns is no longer forwarded.
 func (s *Session) Wait() error {
 	err := s.cmd.Wait()
-	s.readers.Wait()
+	drained := make(chan struct{})
+	go func() {
+		s.readers.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(outputDrainGrace):
+	}
+	s.finished.Store(true)
 	return err
 }

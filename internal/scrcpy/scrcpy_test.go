@@ -4,6 +4,7 @@
 package scrcpy
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -74,15 +75,26 @@ func TestDisplayArgs(t *testing.T) {
 			t.Fatalf("missing %s in %s", want, joined)
 		}
 	}
+
+	// 0 is scrcpy's "unlimited" max-size and must be accepted.
+	args, err = DisplayArgs(DisplayOptions{MaxSize: "0"})
+	if err != nil {
+		t.Fatalf("DisplayArgs(MaxSize 0): %v", err)
+	}
+	if !strings.Contains(strings.Join(args, " "), "--max-size=0") {
+		t.Fatalf("missing --max-size=0 in %v", args)
+	}
 }
 
 func TestDisplayArgsRejectsInvalid(t *testing.T) {
 	cases := []DisplayOptions{
 		{VideoBitRate: "8X"},
+		{VideoBitRate: "8.5M"}, // scrcpy parses an integer bit rate only
+		{VideoBitRate: "8G"},   // only K/M suffixes are supported
 		{VideoBitRate: "-1"},
 		{VideoBitRate: "fast"},
-		{MaxSize: "0"},
 		{MaxSize: "-5"},
+		{MaxSize: "65536"}, // scrcpy range is 0..65535
 		{MaxSize: "1080x720"},
 		{Record: "/tmp/clip.mp4", RecordFormat: "avi"},
 		{RecordFormat: "mp4"}, // format without a record path
@@ -130,7 +142,7 @@ func TestHelperProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_WORKER") != "1" {
 		return
 	}
-	println("helper-out")
+	fmt.Println("helper-out") // stdout (println would go to stderr)
 	os.Stderr.WriteString("helper-err\n")
 	os.Exit(3)
 }

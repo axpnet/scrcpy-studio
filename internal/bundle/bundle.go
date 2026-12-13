@@ -91,22 +91,53 @@ func bundledDir() (string, error) {
 	return dest, nil
 }
 
-// verifyExtracted reports whether every embedded file under root exists
-// in dest with identical contents.
+// verifyExtracted reports whether dest contains exactly the embedded
+// files under root, with identical contents: every embedded file must be
+// present unchanged, and no extra file may be present (an extra DLL next
+// to scrcpy.exe would be picked up by the Windows DLL search order).
+// The .complete marker is the only tolerated extra file.
 func verifyExtracted(root, dest string) bool {
+	embedded := map[string]bool{}
 	ok := true
 	_ = fs.WalkDir(scrcpyFS, root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			ok = false
+			return nil
+		}
+		if d.IsDir() {
 			return nil
 		}
 		rel := strings.TrimPrefix(path, root+"/")
-		embedded, err := fs.ReadFile(scrcpyFS, path)
+		embedded[rel] = true
+		data, err := fs.ReadFile(scrcpyFS, path)
 		if err != nil {
 			ok = false
 			return nil
 		}
 		onDisk, err := os.ReadFile(filepath.Join(dest, filepath.FromSlash(rel)))
-		if err != nil || !bytes.Equal(embedded, onDisk) {
+		if err != nil || !bytes.Equal(data, onDisk) {
+			ok = false
+		}
+		return nil
+	})
+	if !ok {
+		return false
+	}
+	_ = filepath.WalkDir(dest, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			ok = false
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(dest, path)
+		if err != nil {
+			ok = false
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if rel != ".complete" && !embedded[rel] {
 			ok = false
 		}
 		return nil

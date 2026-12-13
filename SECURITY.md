@@ -20,7 +20,8 @@ releases and verified against upstream `SHA256SUMS.txt` before embedding.
 At first run the embedded binaries are extracted to the per-user cache
 directory (`scrcpy-studio/<version>/<platform>` under the OS cache dir).
 On later runs the extracted files are re-verified byte-for-byte against the
-embedded copy; a mismatch triggers a fresh extraction. A system `scrcpy`
+embedded copy, and any extra file planted in the cache directory is also
+detected; either discrepancy triggers a fresh extraction. A system `scrcpy`
 on `PATH`, or a path configured in the app settings, can override the
 bundle.
 
@@ -30,8 +31,9 @@ bundle.
   through a shell, so user input cannot inject shell syntax.
 - User-controlled values are constrained before becoming command-line
   arguments: camera ids and sizes come from `scrcpy --list-cameras`
-  output, camera sizes must match `WxH`, bitrates must be a number with an
-  optional `K`/`M` suffix, max-size must be a positive integer, and the
+  output, camera sizes must match `WxH`, bitrates must be an integer with
+  an optional `K`/`M` suffix, max-size must be within scrcpy's 0-65535
+  range (0 is unlimited), and the
   recording format must be one of the formats scrcpy supports.
 - The config file (`config.json` in the OS user-config dir) stores only
   local executable paths chosen by the user. Choosing a path means

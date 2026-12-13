@@ -65,11 +65,15 @@ func TestBundledTamperReextracts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bundledDir() error: %v", err)
 	}
-	// Tamper with an extracted binary: the next Resolve must notice the
-	// mismatch against the embedded copy and re-extract, not trust the
-	// .complete marker.
+	// Tamper with an extracted binary and plant an extra file: the next
+	// Resolve must notice both against the embedded copy and re-extract,
+	// not trust the .complete marker.
 	victim := filepath.Join(dir, "scrcpy")
 	if err := os.WriteFile(victim, []byte("tampered"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	extra := filepath.Join(dir, "evil.dll")
+	if err := os.WriteFile(extra, []byte("planted"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	again, err := bundledDir()
@@ -86,6 +90,9 @@ func TestBundledTamperReextracts(t *testing.T) {
 	}
 	if !bytes.Equal(embedded, onDisk) {
 		t.Fatal("tampered binary was not restored from the embedded copy")
+	}
+	if _, err := os.Stat(extra); !os.IsNotExist(err) {
+		t.Fatalf("planted extra file still present after re-extraction (err=%v)", err)
 	}
 }
 

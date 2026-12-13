@@ -65,7 +65,7 @@ go test ./...
 go build ./cmd/scrcpy-studio
 ```
 
-`go run golang.org/x/vuln/cmd/govulncheck@latest ./...` reports known vulnerabilities in the dependency tree; CI runs it on every push.
+`go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...` reports known vulnerabilities in the dependency tree; CI runs it on every push.
 
 ## License
 
