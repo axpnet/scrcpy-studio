@@ -17,6 +17,7 @@ GUI launcher and preset manager for [scrcpy](https://github.com/Genymobile/scrcp
 
 ## Features
 
+- Bundled scrcpy runtime: official release binaries (`scrcpy`, `adb`, `scrcpy-server`, platform DLLs on Windows) are embedded at build time and extracted to the user cache on first run, so end users do not need to install scrcpy separately. A system `scrcpy` on `PATH` or a configured path can still override the bundle.
 - Display mirroring presets: fullscreen, turn screen off, stay awake, read-only mode, bitrate/FPS/size, recording.
 - Camera source presets: camera detection via `scrcpy --list-cameras`, size/fps selection, high-speed mode, torch, recording.
 - Cross-platform paths and config storage.
@@ -25,9 +26,10 @@ GUI launcher and preset manager for [scrcpy](https://github.com/Genymobile/scrcp
 ## Requirements
 
 - Go 1.24+ to build from source
-- `scrcpy` installed and on `PATH` (Linux: package/release; Windows: `winget install --exact Genymobile.scrcpy`, Chocolatey, Scoop or official zip)
 - `adb` installed and a device authorized with USB debugging
 - Android 12+ for camera mirroring (`--video-source=camera`)
+
+Release artifacts bundle scrcpy, so no separate scrcpy install is needed. When building from source, either run `scripts/fetch-scrcpy.sh` before `go build` to embed the binaries, or have `scrcpy` on `PATH` as a fallback.
 
 On Linux, building the Fyne UI needs X11/GL development headers (`libgl1-mesa-dev`, `xorg-dev`, `libgtk-3-dev`, `libxxf86vm-dev`, `pkg-config`). GitHub Actions installs them automatically.
 
@@ -38,6 +40,7 @@ Download the latest artifact from GitHub Actions, or build from source:
 ```bash
 git clone https://github.com/axpnet/scrcpy-studio.git
 cd scrcpy-studio
+./scripts/fetch-scrcpy.sh linux-amd64   # optional: embed scrcpy binaries
 go build -o scrcpy-studio ./cmd/scrcpy-studio
 ./scrcpy-studio
 ```
@@ -45,6 +48,9 @@ go build -o scrcpy-studio ./cmd/scrcpy-studio
 On Windows:
 
 ```powershell
+git clone https://github.com/axpnet/scrcpy-studio.git
+cd scrcpy-studio
+bash scripts/fetch-scrcpy.sh windows-amd64   # optional: embed scrcpy binaries
 go build -o scrcpy-studio.exe .\cmd\scrcpy-studio
 .\scrcpy-studio.exe
 ```

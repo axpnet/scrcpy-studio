@@ -68,13 +68,6 @@ var (
 	cameraSizeRe = regexp.MustCompile(`^\d+x\d+$`)
 )
 
-func FindExecutable(name string) string {
-	if path, err := exec.LookPath(name); err == nil {
-		return path
-	}
-	return ""
-}
-
 func runCapture(name string, args ...string) (string, string, error) {
 	cmd := exec.Command(name, args...)
 	var stdout, stderr bytes.Buffer

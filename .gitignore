@@ -16,3 +16,9 @@ dist/
 build/
 *.spec
 bin/
+
+# Bundled scrcpy binaries, fetched by scripts/fetch-scrcpy.sh
+internal/bundle/third_party/scrcpy/linux-amd64/
+internal/bundle/third_party/scrcpy/windows-amd64/
+internal/bundle/third_party/scrcpy/darwin-arm64/
+internal/bundle/third_party/scrcpy/darwin-amd64/

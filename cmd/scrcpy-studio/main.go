@@ -12,6 +12,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/axpnet/scrcpy-studio/internal/bundle"
 	"github.com/axpnet/scrcpy-studio/internal/config"
 	"github.com/axpnet/scrcpy-studio/internal/scrcpy"
 )
@@ -22,19 +23,17 @@ func main() {
 	w.Resize(fyne.NewSize(980, 720))
 
 	cfg := config.Load()
-	scrcpyPath := cfg.ScrcpyPath
-	if scrcpyPath == "" {
-		scrcpyPath = scrcpy.FindExecutable("scrcpy")
+	scrcpyPath, adbPath, source := "", "", ""
+	if tc, err := bundle.Resolve(cfg.ScrcpyPath, cfg.ADBPath); err == nil {
+		scrcpyPath, adbPath = tc.ScrcpyPath, tc.ADBPath
+		source = tc.Source
+		if tc.Version != "" && tc.Version != "unknown" {
+			source += " v" + tc.Version
+		}
 	}
-	adbPath := cfg.ADBPath
-	if adbPath == "" {
-		adbPath = scrcpy.FindExecutable("adb")
-	}
-	cfg.ScrcpyPath = scrcpyPath
-	cfg.ADBPath = adbPath
-	_ = config.Save(cfg)
 
-	status := widget.NewLabel(fmt.Sprintf("scrcpy: %s | adb: %s", dash(scrcpyPath), dash(adbPath)))
+	sourceLabel := dash(source)
+	status := widget.NewLabel(fmt.Sprintf("scrcpy: %s [%s] | adb: %s", dash(scrcpyPath), sourceLabel, dash(adbPath)))
 	log := widget.NewMultiLineEntry()
 	log.Disable()
 

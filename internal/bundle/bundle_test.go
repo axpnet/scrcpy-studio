@@ -1,0 +1,60 @@
+package bundle
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestManifestVersion(t *testing.T) {
+	if got := manifestVersion(); got == "" || got == "unknown" {
+		t.Fatalf("manifestVersion() = %q, want a real version", got)
+	}
+}
+
+func TestExeName(t *testing.T) {
+	got := exeName("scrcpy")
+	if runtime.GOOS == "windows" {
+		if got != "scrcpy.exe" {
+			t.Fatalf("exeName on windows = %q", got)
+		}
+	} else if got != "scrcpy" {
+		t.Fatalf("exeName = %q", got)
+	}
+}
+
+func TestBundledExtraction(t *testing.T) {
+	if _, err := fs.Stat(scrcpyFS, bundleRoot+"/"+platformDir()); err != nil {
+		t.Skipf("no bundled scrcpy for %s", platformDir())
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("cache dir override only verified on linux")
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	dir, err := bundledDir()
+	if err != nil {
+		t.Fatalf("bundledDir() error: %v", err)
+	}
+	for _, name := range []string{"scrcpy", "adb", "scrcpy-server", ".complete"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("expected %s in bundle dir: %v", name, err)
+		}
+	}
+	// Second call must reuse the marker without re-extracting.
+	again, err := bundledDir()
+	if err != nil || again != dir {
+		t.Fatalf("bundledDir() second call = %q, %v", again, err)
+	}
+}
+
+func TestResolveFallback(t *testing.T) {
+	tc, err := Resolve("/nonexistent/scrcpy", "")
+	if err != nil {
+		t.Fatalf("Resolve with custom path error: %v", err)
+	}
+	if tc.Source != "config" || tc.ScrcpyPath != "/nonexistent/scrcpy" {
+		t.Fatalf("unexpected toolchain: %+v", tc)
+	}
+}

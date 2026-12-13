@@ -19,6 +19,8 @@ jobs:
         with:
           go-version: "1.24"
           cache: true
+      - name: Fetch bundled scrcpy
+        run: bash scripts/fetch-scrcpy.sh linux-amd64
       - name: Build Linux binary
         run: go build -o dist/scrcpy-studio-linux-amd64 ./cmd/scrcpy-studio
       - name: Package Linux artifact
@@ -37,6 +39,8 @@ jobs:
         with:
           go-version: "1.24"
           cache: true
+      - name: Fetch bundled scrcpy
+        run: bash scripts/fetch-scrcpy.sh windows-amd64
       - name: Build Windows binary
         run: go build -o dist/scrcpy-studio-windows-amd64.exe ./cmd/scrcpy-studio
       - name: Package Windows artifact

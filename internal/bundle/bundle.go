@@ -1,0 +1,172 @@
+package bundle
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+//go:embed third_party/scrcpy
+var scrcpyFS embed.FS
+
+const bundleRoot = "third_party/scrcpy"
+
+type manifest struct {
+	ScrcpyVersion string `json:"scrcpy_version"`
+}
+
+type Toolchain struct {
+	Dir        string
+	ScrcpyPath string
+	ADBPath    string
+	Version    string
+	Source     string
+}
+
+var errNotBundled = errors.New("scrcpy bundle not embedded for this platform")
+
+func platformDir() string {
+	return runtime.GOOS + "-" + runtime.GOARCH
+}
+
+func exeName(base string) string {
+	if runtime.GOOS == "windows" {
+		return base + ".exe"
+	}
+	return base
+}
+
+func manifestVersion() string {
+	data, err := fs.ReadFile(scrcpyFS, bundleRoot+"/manifest.json")
+	if err != nil {
+		return "unknown"
+	}
+	var m manifest
+	if err := json.Unmarshal(data, &m); err != nil || m.ScrcpyVersion == "" {
+		return "unknown"
+	}
+	return m.ScrcpyVersion
+}
+
+func bundledEmbedded() bool {
+	_, err := fs.Stat(scrcpyFS, bundleRoot+"/"+platformDir())
+	return err == nil
+}
+
+func bundledDir() (string, error) {
+	pdir := platformDir()
+	root := bundleRoot + "/" + pdir
+	if _, err := fs.Stat(scrcpyFS, root); err != nil {
+		return "", errNotBundled
+	}
+	version := manifestVersion()
+	cacheBase, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	dest := filepath.Join(cacheBase, "scrcpy-studio", version, pdir)
+	marker := filepath.Join(dest, ".complete")
+	if _, err := os.Stat(marker); err == nil {
+		return dest, nil
+	}
+	if err := extract(root, dest); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(marker, []byte(version+"\n"), 0o644); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+func extract(root, dest string) error {
+	if err := os.RemoveAll(dest); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return err
+	}
+	return fs.WalkDir(scrcpyFS, root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(path, root+"/")
+		if rel == path {
+			return nil
+		}
+		target := filepath.Join(dest, filepath.FromSlash(rel))
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := fs.ReadFile(scrcpyFS, path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		perm := os.FileMode(0o644)
+		if runtime.GOOS != "windows" {
+			perm = 0o755
+		}
+		return os.WriteFile(target, data, perm)
+	})
+}
+
+func resolveADB(custom, dir string) string {
+	if custom != "" {
+		return custom
+	}
+	sibling := filepath.Join(dir, exeName("adb"))
+	if _, err := os.Stat(sibling); err == nil {
+		return sibling
+	}
+	if p, err := exec.LookPath("adb"); err == nil {
+		return p
+	}
+	return ""
+}
+
+func Resolve(customScrcpy, customADB string) (*Toolchain, error) {
+	if customScrcpy != "" {
+		dir := filepath.Dir(customScrcpy)
+		return &Toolchain{
+			Dir:        dir,
+			ScrcpyPath: customScrcpy,
+			ADBPath:    resolveADB(customADB, dir),
+			Source:     "config",
+		}, nil
+	}
+	if dir, err := bundledDir(); err == nil {
+		tc := &Toolchain{
+			Dir:        dir,
+			ScrcpyPath: filepath.Join(dir, exeName("scrcpy")),
+			ADBPath:    filepath.Join(dir, exeName("adb")),
+			Version:    manifestVersion(),
+			Source:     "bundled",
+		}
+		if _, err := os.Stat(tc.ADBPath); err != nil {
+			tc.ADBPath = resolveADB("", dir)
+		}
+		return tc, nil
+	}
+	if p, err := exec.LookPath("scrcpy"); err == nil {
+		dir := filepath.Dir(p)
+		return &Toolchain{
+			Dir:        dir,
+			ScrcpyPath: p,
+			ADBPath:    resolveADB("", dir),
+			Source:     "system",
+		}, nil
+	}
+	return nil, errors.New("scrcpy non trovato: nessun bundle integrato e nessun eseguibile nel PATH")
+}
+
+func Bundled() bool {
+	return bundledEmbedded()
+}
