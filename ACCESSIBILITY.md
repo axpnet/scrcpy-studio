@@ -1,26 +1,23 @@
 # Accessibility
 
-scrcpy-studio is built with PySide6/Qt, so it inherits Qt's accessibility bridges: AT-SPI on Linux, UI Automation on Windows and NSAccessibility on macOS where available.
+scrcpy-studio is built with Go and Fyne. Fyne provides keyboard navigation for standard widgets and works with platform accessibility APIs where available.
 
 ## Current support
 
-- Keyboard navigation: all controls are standard Qt widgets reachable with Tab/Shift+Tab, buttons activate with Enter/Space and combos with arrow keys.
-- Shortcuts:
-  - `Ctrl+R`: detect cameras
-  - `Ctrl+D`: launch display mirroring
-  - `Ctrl+F`: launch camera source
-- Accessible names are set for the camera combo, resolution, FPS and log view.
-- The UI follows the OS palette/font settings; no custom high-contrast theme is shipped yet.
+- Keyboard navigation: standard Fyne widgets are reachable with Tab, buttons activate with Enter/Space and selects open with keyboard input.
 - The interface labels are currently in Italian.
+- The app follows the system theme/fonts provided by Fyne.
 
 ## Known limitations
 
+- No custom keyboard shortcuts are wired yet in the Go/Fyne UI.
 - Camera detection runs synchronously and can briefly block the UI while scrcpy lists devices/cameras.
 - There is no custom audio feedback or alert sound.
-- Recording paths are chosen through the native file dialog, which is accessible on supported platforms but depends on the OS/desktop environment.
+- Recording paths are plain text fields; a native file dialog is planned.
 
 ## Roadmap
 
-- Move camera detection to a background thread to avoid UI blocking.
+- Add explicit shortcuts for detect/launch/stop.
+- Move camera detection to a background goroutine to avoid UI blocking.
 - Add English locale and make UI strings translatable.
-- Add a high-contrast style option and keyboard shortcut reference in the app.
+- Add a high-contrast style option and a shortcuts reference in the app.
