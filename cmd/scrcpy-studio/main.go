@@ -17,9 +17,11 @@ import (
 	"github.com/axpnet/scrcpy-studio/internal/scrcpy"
 )
 
+var version = "dev"
+
 func main() {
 	a := app.New()
-	w := a.NewWindow("scrcpy-studio")
+	w := a.NewWindow("scrcpy-studio " + version)
 	w.Resize(fyne.NewSize(980, 720))
 
 	cfg := config.Load()
