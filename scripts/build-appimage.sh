@@ -4,7 +4,7 @@
 set -euo pipefail
 
 BIN="${1:?usage: build-appimage.sh <binary> <output-file>}"
-OUT="${2:?usage: build-appimage.sh <binary> <output-file>}"
+OUT="$(realpath -m -- "${2:?usage: build-appimage.sh <binary> <output-file>}")"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP=scrcpy-studio
@@ -27,7 +27,7 @@ Comment=GUI launcher and preset manager for scrcpy
 Exec=$APP %U
 Icon=com.axpnet.scrcpy-studio
 Terminal=false
-Categories=Utility;AudioVideo;
+Categories=Utility;
 Keywords=scrcpy;android;screen;mirror;
 EOF
 
@@ -54,4 +54,5 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 BUILT="$WORK/$APP-x86_64.AppImage"
 [ -f "$BUILT" ] || BUILT="$(find "$WORK" -maxdepth 1 -name '*.AppImage' ! -name 'linuxdeploy*' ! -name 'appimagetool*' | head -1)"
 mv "$BUILT" "$OUT"
+[ -f "$OUT" ] || { echo "error: AppImage not found at $OUT" >&2; exit 1; }
 echo "AppImage written to $OUT"
