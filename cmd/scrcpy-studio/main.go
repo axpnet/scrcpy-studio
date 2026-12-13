@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -67,6 +68,9 @@ type buttonPair struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		os.Exit(runMCP(os.Args[2:]))
+	}
 	a := app.New()
 	w := a.NewWindow("scrcpy-studio " + version)
 	w.Resize(fyne.NewSize(880, 680))
