@@ -29,19 +29,31 @@ func TestExeName(t *testing.T) {
 	}
 }
 
+// isolateCacheDir points os.UserCacheDir at a temp dir so extraction tests
+// never touch the real user cache. Skips on platforms where the cache dir
+// cannot be overridden through the environment (darwin).
+func isolateCacheDir(t *testing.T) {
+	t.Helper()
+	switch runtime.GOOS {
+	case "linux":
+		t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	case "windows":
+		t.Setenv("LocalAppData", t.TempDir())
+	default:
+		t.Skip("no cache dir override for " + runtime.GOOS)
+	}
+}
+
 func TestBundledExtraction(t *testing.T) {
 	if _, err := fs.Stat(scrcpyFS, bundleRoot+"/"+platformDir()); err != nil {
 		t.Skipf("no bundled scrcpy for %s", platformDir())
 	}
-	if runtime.GOOS != "linux" {
-		t.Skip("cache dir override only verified on linux")
-	}
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateCacheDir(t)
 	dir, err := bundledDir()
 	if err != nil {
 		t.Fatalf("bundledDir() error: %v", err)
 	}
-	for _, name := range []string{"scrcpy", "adb", "scrcpy-server", ".complete"} {
+	for _, name := range []string{exeName("scrcpy"), exeName("adb"), "scrcpy-server", ".complete"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Fatalf("expected %s in bundle dir: %v", name, err)
 		}
@@ -57,10 +69,7 @@ func TestBundledTamperReextracts(t *testing.T) {
 	if _, err := fs.Stat(scrcpyFS, bundleRoot+"/"+platformDir()); err != nil {
 		t.Skipf("no bundled scrcpy for %s", platformDir())
 	}
-	if runtime.GOOS != "linux" {
-		t.Skip("cache dir override only verified on linux")
-	}
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateCacheDir(t)
 	dir, err := bundledDir()
 	if err != nil {
 		t.Fatalf("bundledDir() error: %v", err)
@@ -68,7 +77,7 @@ func TestBundledTamperReextracts(t *testing.T) {
 	// Tamper with an extracted binary and plant an extra file: the next
 	// Resolve must notice both against the embedded copy and re-extract,
 	// not trust the .complete marker.
-	victim := filepath.Join(dir, "scrcpy")
+	victim := filepath.Join(dir, exeName("scrcpy"))
 	if err := os.WriteFile(victim, []byte("tampered"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +89,7 @@ func TestBundledTamperReextracts(t *testing.T) {
 	if err != nil || again != dir {
 		t.Fatalf("bundledDir() after tamper = %q, %v", again, err)
 	}
-	embedded, err := fs.ReadFile(scrcpyFS, bundleRoot+"/"+platformDir()+"/scrcpy")
+	embedded, err := fs.ReadFile(scrcpyFS, bundleRoot+"/"+platformDir()+"/"+exeName("scrcpy"))
 	if err != nil {
 		t.Fatal(err)
 	}
