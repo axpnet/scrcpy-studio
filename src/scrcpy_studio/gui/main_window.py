@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QTimer, Qt
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -40,6 +41,7 @@ class MainWindow(QMainWindow):
         self.sizes: dict[int, cameras.CameraSizes] = {}
         self.current_sizes: list[cameras.CameraSize] = []
         self._build_ui()
+        self._setup_shortcuts()
         self.refresh_tools()
         QTimer.singleShot(0, self.detect_cameras)
 
@@ -128,13 +130,13 @@ class MainWindow(QMainWindow):
         row.addWidget(btn_browse)
         record_widget = QWidget()
         record_widget.setLayout(row)
-        btn_detect = QPushButton("Rileva fotocamere")
-        btn_detect.clicked.connect(self.detect_cameras)
+        self.btn_detect_cameras = QPushButton("Rileva fotocamere")
+        self.btn_detect_cameras.clicked.connect(self.detect_cameras)
         self.cam_combo.currentIndexChanged.connect(self.on_camera_changed)
         self.size_combo.currentIndexChanged.connect(self.on_size_changed)
         self.cam_high_speed.toggled.connect(self.on_high_speed_changed)
         form.addRow("Fotocamera", self.cam_combo)
-        form.addRow("Rilevamento", btn_detect)
+        form.addRow("Rilevamento", self.btn_detect_cameras)
         form.addRow("Risoluzione", self.size_combo)
         form.addRow("FPS", self.fps_combo)
         form.addRow("Opzioni", self.cam_high_speed)
@@ -152,6 +154,15 @@ class MainWindow(QMainWindow):
         btns.addStretch(1)
         form.addRow(btns)
         return tab
+
+    def _setup_shortcuts(self) -> None:
+        self.btn_detect_cameras.setShortcut(QKeySequence("Ctrl+R"))
+        self.btn_launch_display.setShortcut(QKeySequence("Ctrl+D"))
+        self.btn_launch_camera.setShortcut(QKeySequence("Ctrl+F"))
+        self.log.setAccessibleName("Log scrcpy-studio")
+        self.cam_combo.setAccessibleName("Fotocamera")
+        self.size_combo.setAccessibleName("Risoluzione fotocamera")
+        self.fps_combo.setAccessibleName("FPS fotocamera")
 
     def refresh_tools(self) -> None:
         self.scrcpy_path = self.cfg.get("scrcpy_path") or process.find_executable("scrcpy")
