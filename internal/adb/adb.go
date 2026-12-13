@@ -122,12 +122,30 @@ func (c *Client) Screenshot(ctx context.Context) ([]byte, error) {
 }
 
 // UITree dumps the current uiautomator hierarchy and parses it into elements.
+// Some Android devices do not emit XML to /dev/tty; when that happens, UITree
+// falls back to dumping to a temporary file under /data/local/tmp and reading it.
 func (c *Client) UITree(ctx context.Context) ([]UIElement, error) {
 	out, err := c.run(ctx, "shell", "uiautomator", "dump", "/dev/tty")
-	if err != nil {
-		return nil, err
+	if err == nil {
+		if elems, perr := ParseUITree(out); perr == nil {
+			return elems, nil
+		}
 	}
-	return ParseUITree(out)
+	const tmpPath = "/data/local/tmp/scrcpy-studio-ui.xml"
+	if _, derr := c.run(ctx, "shell", "uiautomator", "dump", tmpPath); derr != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, derr
+	}
+	defer func() {
+		_, _ = c.run(context.Background(), "shell", "rm", "-f", tmpPath)
+	}()
+	xmlData, rerr := c.run(ctx, "exec-out", "cat", tmpPath)
+	if rerr != nil {
+		return nil, rerr
+	}
+	return ParseUITree(xmlData)
 }
 
 // Tap sends a tap at the given screen coordinates.
