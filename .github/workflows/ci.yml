@@ -29,6 +29,12 @@ jobs:
           go-version: "1.26.12" # pinned: latest 1.26.x fixing the newest stdlib advisories
           cache: true
 
+      # Fetch the platform bundle so the embed-based tests
+      # (extraction, tamper re-verify) actually run instead of skipping.
+      - name: Fetch bundled scrcpy
+        shell: bash
+        run: bash scripts/fetch-scrcpy.sh "$(go env GOOS)-$(go env GOARCH)"
+
       - name: Check formatting
         shell: bash
         run: |

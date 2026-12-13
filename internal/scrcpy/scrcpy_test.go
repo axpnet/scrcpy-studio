@@ -96,6 +96,7 @@ func TestDisplayArgsRejectsInvalid(t *testing.T) {
 		{MaxSize: "-5"},
 		{MaxSize: "65536"}, // scrcpy range is 0..65535
 		{MaxSize: "1080x720"},
+		{MaxFPS: -1},
 		{Record: "/tmp/clip.mp4", RecordFormat: "avi"},
 		{RecordFormat: "mp4"}, // format without a record path
 	}
@@ -111,6 +112,7 @@ func TestCameraArgsRejectsInvalid(t *testing.T) {
 		{CameraID: 0, Size: "big"},
 		{CameraID: 0, Facing: "sideways"},
 		{CameraID: 0, VideoBitRate: "8Q"},
+		{CameraID: 0, FPS: -30},
 		{CameraID: 0, Record: "/tmp/clip.mkv", RecordFormat: "webm"},
 	}
 	for _, o := range cases {

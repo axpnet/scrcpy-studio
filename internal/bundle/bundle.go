@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -56,11 +57,6 @@ func manifestVersion() string {
 		return "unknown"
 	}
 	return m.ScrcpyVersion
-}
-
-func bundledEmbedded() bool {
-	_, err := fs.Stat(scrcpyFS, bundleRoot+"/"+platformDir())
-	return err == nil
 }
 
 func bundledDir() (string, error) {
@@ -195,6 +191,9 @@ func resolveADB(custom, dir string) string {
 
 func Resolve(customScrcpy, customADB string) (*Toolchain, error) {
 	if customScrcpy != "" {
+		if st, err := os.Stat(customScrcpy); err != nil || st.IsDir() {
+			return nil, fmt.Errorf("scrcpy non trovato: %s", customScrcpy)
+		}
 		dir := filepath.Dir(customScrcpy)
 		return &Toolchain{
 			Dir:        dir,
@@ -226,8 +225,4 @@ func Resolve(customScrcpy, customADB string) (*Toolchain, error) {
 		}, nil
 	}
 	return nil, errors.New("scrcpy non trovato: nessun bundle integrato e nessun eseguibile nel PATH")
-}
-
-func Bundled() bool {
-	return bundledEmbedded()
 }

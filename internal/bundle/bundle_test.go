@@ -97,11 +97,21 @@ func TestBundledTamperReextracts(t *testing.T) {
 }
 
 func TestResolveFallback(t *testing.T) {
-	tc, err := Resolve("/nonexistent/scrcpy", "")
+	fake := filepath.Join(t.TempDir(), exeName("scrcpy"))
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tc, err := Resolve(fake, "")
 	if err != nil {
 		t.Fatalf("Resolve with custom path error: %v", err)
 	}
-	if tc.Source != "config" || tc.ScrcpyPath != "/nonexistent/scrcpy" {
+	if tc.Source != "config" || tc.ScrcpyPath != fake {
 		t.Fatalf("unexpected toolchain: %+v", tc)
+	}
+}
+
+func TestResolveRejectsMissingCustomPath(t *testing.T) {
+	if _, err := Resolve(filepath.Join(t.TempDir(), "no-such-scrcpy"), ""); err == nil {
+		t.Fatal("Resolve with a missing custom path = nil error, want error")
 	}
 }

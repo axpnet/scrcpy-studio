@@ -31,6 +31,13 @@ type appState struct {
 
 	closed atomic.Bool
 
+	// sessionLabel is the human label of the running session ("display",
+	// "camera"); empty when no session is active. stopping marks a
+	// user-requested stop so the Wait goroutine does not report the
+	// resulting SIGKILL as an error.
+	sessionLabel string
+	stopping     bool
+
 	// refreshStatus rewrites the toolchain status label; assigned in
 	// main once the label exists. May be treated as optional by helpers.
 	refreshStatus func()
@@ -78,7 +85,11 @@ func main() {
 
 	status := widget.NewLabel("")
 	refreshStatus := func() {
-		status.SetText(fmt.Sprintf("scrcpy: %s [%s] | adb: %s", dash(state.scrcpyPath), dash(state.source), dash(state.adbPath)))
+		text := fmt.Sprintf("scrcpy: %s [%s] | adb: %s", dash(state.scrcpyPath), dash(state.source), dash(state.adbPath))
+		if state.sessionLabel != "" {
+			text = "Attiva: " + state.sessionLabel + " | " + text
+		}
+		status.SetText(text)
 	}
 	state.refreshStatus = refreshStatus
 	refreshStatus()
@@ -305,8 +316,10 @@ func buildCameraTab(state *appState, logf func(string, ...any), setRunning func(
 			}
 			state.post(func() {
 				detectBtn.Enable()
+				if state.refreshStatus != nil {
+					state.refreshStatus()
+				}
 				if err != nil {
-					status.SetText("Rilevamento fallito")
 					logf("camera detect failed: %v", err)
 					return
 				}
@@ -317,7 +330,6 @@ func buildCameraTab(state *appState, logf func(string, ...any), setRunning func(
 					camItems = append(camItems, fmt.Sprintf("id=%d %s %dx%d", c.ID, c.Facing, c.Width, c.Height))
 				}
 				camSelect.Options = camItems
-				status.SetText(fmt.Sprintf("Fotocamere: %d", len(found)))
 				logf("cameras: %v", found)
 				if len(camItems) > 0 {
 					camSelect.SetSelected(camItems[0])
@@ -417,6 +429,7 @@ func stopSession(state *appState, logf func(string, ...any)) {
 	if state.session == nil {
 		return
 	}
+	state.stopping = true
 	state.session.Stop()
 	logf("stop requested")
 	// state.session is cleared (and the buttons re-enabled) by the Wait
@@ -441,19 +454,27 @@ func startProcess(state *appState, args []string, label string, setRunning func(
 		return
 	}
 	state.session = session
+	state.sessionLabel = label
+	state.stopping = false
 	setRunning(true)
-	status.SetText("Avviato: " + label)
+	if state.refreshStatus != nil {
+		state.refreshStatus()
+	}
 	logf("$ scrcpy %s", strings.Join(args, " "))
 	go func() {
 		err := session.Wait()
 		state.post(func() {
 			state.session = nil
+			state.sessionLabel = ""
 			setRunning(false)
-			if err != nil {
+			if state.stopping {
+				logf("scrcpy fermato")
+			} else if err != nil {
 				logf("scrcpy exited: %v", err)
 			} else {
 				logf("scrcpy exited")
 			}
+			state.stopping = false
 			if state.refreshStatus != nil {
 				state.refreshStatus()
 			}

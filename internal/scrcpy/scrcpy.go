@@ -257,6 +257,9 @@ func DisplayArgs(o DisplayOptions) ([]string, error) {
 			return nil, fmt.Errorf("invalid max size %q (expected an integer between 0 and 65535)", o.MaxSize)
 		}
 	}
+	if o.MaxFPS < 0 {
+		return nil, fmt.Errorf("invalid max fps %d (expected a positive integer or 0)", o.MaxFPS)
+	}
 	if err := validateRecord(o.Record, o.RecordFormat); err != nil {
 		return nil, err
 	}
@@ -283,6 +286,9 @@ func CameraArgs(o CameraOptions) ([]string, error) {
 	}
 	if err := validateBitRate(o.VideoBitRate); err != nil {
 		return nil, err
+	}
+	if o.FPS < 0 {
+		return nil, fmt.Errorf("invalid camera fps %d (expected a positive integer or 0)", o.FPS)
 	}
 	if err := validateRecord(o.Record, o.RecordFormat); err != nil {
 		return nil, err
