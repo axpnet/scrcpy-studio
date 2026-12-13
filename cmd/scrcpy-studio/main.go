@@ -17,6 +17,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/axpnet/scrcpy-studio/internal/adb"
 	"github.com/axpnet/scrcpy-studio/internal/bundle"
 	"github.com/axpnet/scrcpy-studio/internal/config"
 	"github.com/axpnet/scrcpy-studio/internal/scrcpy"
@@ -133,11 +134,18 @@ func main() {
 
 	displayTab := buildDisplayTab(state, logf, setRunning, register, status)
 	cameraTab := buildCameraTab(state, logf, setRunning, register, status)
+	wirelessTab := paddedTab(buildWirelessCard(state, func() wirelessController {
+		if state.adbPath == "" {
+			return nil
+		}
+		return &adb.Client{ADBPath: state.adbPath}
+	}, logf))
 	settingsTab := buildSettingsTab(state, applyToolchain, logf, refreshStatus)
 
 	tabs := container.NewAppTabs(
 		container.NewTabItemWithIcon("Schermo", theme.ComputerIcon(), displayTab),
 		container.NewTabItemWithIcon("Fotocamera", theme.MediaPhotoIcon(), cameraTab),
+		container.NewTabItemWithIcon("Wireless", theme.RadioButtonCheckedIcon(), wirelessTab),
 		container.NewTabItemWithIcon("Impostazioni", theme.SettingsIcon(), settingsTab),
 	)
 

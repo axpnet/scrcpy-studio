@@ -13,11 +13,14 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
 )
 
 // Client wraps an adb executable and, optionally, a single device serial.
@@ -68,6 +71,7 @@ var pngMagic = []byte("\x89PNG\r\n\x1a\n")
 const (
 	defaultSwipeDurationMs = 300
 	maxSwipeDurationMs     = 10000
+	defaultWirelessPort    = 5555
 )
 
 // command builds the adb command line, inserting `-s <serial>` before the
@@ -81,12 +85,29 @@ func (c *Client) command(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, c.ADBPath, full...)
 }
 
+// commandGlobal builds the adb command line without `-s <serial>`. It is
+// used for server-global subcommands such as connect and disconnect, which
+// do not accept a device serial.
+func (c *Client) commandGlobal(ctx context.Context, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, c.ADBPath, args...)
+}
+
 // run executes adb with the given subcommand arguments and returns stdout.
 func (c *Client) run(ctx context.Context, args ...string) ([]byte, error) {
+	return c.runCmd(c.command(ctx, args...), args)
+}
+
+// runGlobal is like run but never prepends `-s <serial>`; it is meant for
+// server-global subcommands such as connect and disconnect.
+func (c *Client) runGlobal(ctx context.Context, args ...string) ([]byte, error) {
+	return c.runCmd(c.commandGlobal(ctx, args...), args)
+}
+
+// runCmd executes cmd and returns stdout, wrapping failures with stderr.
+func (c *Client) runCmd(cmd *exec.Cmd, args []string) ([]byte, error) {
 	if c.ADBPath == "" {
 		return nil, errors.New("adb: ADBPath is empty")
 	}
-	cmd := c.command(ctx, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -259,6 +280,104 @@ func (c *Client) CurrentApp(ctx context.Context) (string, error) {
 		return pkg, nil
 	}
 	return "", errors.New("adb: could not determine the current app")
+}
+
+// DeviceIP returns the IPv4 address of the device. It runs `ip route` on the
+// device first and falls back to `ip -f inet addr show wlan0` when the
+// route output carries no usable address.
+func (c *Client) DeviceIP(ctx context.Context) (string, error) {
+	if out, err := c.run(ctx, "shell", "ip", "route"); err == nil {
+		if ip, perr := ParseDeviceIP(string(out)); perr == nil {
+			return ip, nil
+		}
+	}
+	out, err := c.run(ctx, "shell", "ip", "-f", "inet", "addr", "show", "wlan0")
+	if err != nil {
+		return "", err
+	}
+	return ParseDeviceIP(string(out))
+}
+
+// EnableTCPIP restarts the device adb daemon in TCP mode on the given port.
+// A port <= 0 selects the default 5555; a port above 65535 is rejected.
+func (c *Client) EnableTCPIP(ctx context.Context, port int) error {
+	if port <= 0 {
+		port = defaultWirelessPort
+	}
+	if port > 65535 {
+		return fmt.Errorf("adb: tcpip port %d is out of range (1-65535)", port)
+	}
+	_, err := c.run(ctx, "tcpip", strconv.Itoa(port))
+	return err
+}
+
+// Connect connects to a device over Wi-Fi ADB. The address is normalized
+// with NormalizeWirelessAddr. The command runs without `-s <serial>`
+// because `adb connect` is a server-global command, not a per-device one.
+func (c *Client) Connect(ctx context.Context, addr string) error {
+	norm, err := NormalizeWirelessAddr(addr)
+	if err != nil {
+		return err
+	}
+	out, err := c.runGlobal(ctx, "connect", norm)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(strings.ToLower(string(out)), "connected to") {
+		return fmt.Errorf("adb: connect %s failed: %s", norm, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// Disconnect drops a Wi-Fi ADB connection. When addr is empty every
+// connection is dropped, otherwise only the normalized addr is. Like
+// Connect it runs without `-s <serial>`.
+func (c *Client) Disconnect(ctx context.Context, addr string) error {
+	args := []string{"disconnect"}
+	if strings.TrimSpace(addr) != "" {
+		norm, err := NormalizeWirelessAddr(addr)
+		if err != nil {
+			return err
+		}
+		args = append(args, norm)
+	}
+	_, err := c.runGlobal(ctx, args...)
+	return err
+}
+
+// EnableWireless is a one-click Wi-Fi ADB helper: it reads the device IP,
+// switches the adb daemon to TCP mode and connects to it. It returns the
+// normalized host:port address that was connected.
+func (c *Client) EnableWireless(ctx context.Context, port int) (string, error) {
+	ip, err := c.DeviceIP(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := c.EnableTCPIP(ctx, port); err != nil {
+		return "", err
+	}
+	if port <= 0 {
+		port = defaultWirelessPort
+	}
+	addr := fmt.Sprintf("%s:%d", ip, port)
+	// `adb tcpip` restarts adbd on the device, which can take 1-2 seconds before
+	// port 5555 accepts connections. Retry briefly before failing.
+	var lastErr error
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(750 * time.Millisecond):
+			}
+		}
+		if err := c.Connect(ctx, addr); err == nil {
+			return addr, nil
+		} else {
+			lastErr = err
+		}
+	}
+	return "", lastErr
 }
 
 // ParseDevices parses the output of `adb devices -l` into a device list.
@@ -524,4 +643,101 @@ func ParseCurrentApp(output string) string {
 		}
 	}
 	return ""
+}
+
+// ParseDeviceIP extracts the first usable IPv4 address from the output of
+// `ip route` or `ip -f inet addr show <iface>` on the device. An address
+// following the `src` keyword (typical of `ip route`) is preferred over any
+// other IPv4 token (typical of `inet <addr>/<prefix>`). Loopback and
+// link-local addresses are ignored. It returns an error when the output
+// carries no usable IPv4 address.
+func ParseDeviceIP(output string) (string, error) {
+	lines := strings.Split(output, "\n")
+	// Pass 1: prefer `src <ip>` on a Wi-Fi interface (wlan*) so cellular
+	// interfaces (rmnet_data*, ccmni*) do not shadow the LAN address.
+	for _, line := range lines {
+		if !strings.Contains(line, "dev wlan") {
+			continue
+		}
+		fields := strings.Fields(line)
+		for i, f := range fields {
+			if f == "src" && i+1 < len(fields) {
+				if ip := parseDeviceIPv4(fields[i+1]); ip != nil {
+					return ip.String(), nil
+				}
+			}
+		}
+	}
+	// Pass 2: prefer the address following the `src` keyword on any interface.
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		for i, f := range fields {
+			if f == "src" && i+1 < len(fields) {
+				if ip := parseDeviceIPv4(fields[i+1]); ip != nil {
+					return ip.String(), nil
+				}
+			}
+		}
+	}
+	// Pass 3: take the first usable IPv4 token of any line.
+	for _, line := range lines {
+		for _, f := range strings.Fields(line) {
+			if ip := parseDeviceIPv4(f); ip != nil {
+				return ip.String(), nil
+			}
+		}
+	}
+	return "", errors.New("adb: no usable IPv4 address found in the device output")
+}
+
+// parseDeviceIPv4 parses s as an IPv4 address, ignoring a trailing /prefix
+// length. It returns nil unless s is a valid IPv4 address that is neither
+// loopback nor link-local unicast.
+func parseDeviceIPv4(s string) net.IP {
+	if i := strings.IndexByte(s, '/'); i >= 0 {
+		s = s[:i]
+	}
+	ip := net.ParseIP(s).To4()
+	if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return nil
+	}
+	return ip
+}
+
+// NormalizeWirelessAddr validates and normalizes a Wi-Fi ADB address. The
+// input is trimmed; empty values and control or whitespace characters are
+// rejected. When the port is missing, the default 5555 is appended. The
+// host must be non-empty and the port must be in the 1-65535 range. It
+// returns the normalized host:port form.
+func NormalizeWirelessAddr(addr string) (string, error) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "", errors.New("adb: wireless address is empty")
+	}
+	for _, r := range addr {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return "", fmt.Errorf("adb: wireless address contains a control or space character (U+%04X)", r)
+		}
+	}
+	host, portStr := addr, ""
+	if i := strings.LastIndexByte(addr, ':'); i >= 0 {
+		host, portStr = addr[:i], addr[i+1:]
+	}
+	if host == "" {
+		return "", fmt.Errorf("adb: wireless address %q has an empty host", addr)
+	}
+	port := defaultWirelessPort
+	if portStr != "" {
+		for _, r := range portStr {
+			if r < '0' || r > '9' {
+				return "", fmt.Errorf("adb: invalid port %q in wireless address %q", portStr, addr)
+			}
+		}
+		p, err := strconv.Atoi(portStr)
+		if err != nil || p < 1 || p > 65535 {
+			return "", fmt.Errorf("adb: invalid port %q in wireless address %q", portStr, addr)
+		}
+		port = p
+	}
+	return fmt.Sprintf("%s:%d", host, port), nil
 }

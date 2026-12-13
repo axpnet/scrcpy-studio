@@ -334,6 +334,36 @@ case "$*" in
 *"pm list packages"*)
   printf 'package:com.example.b\npackage:com.example.a\n'
   ;;
+*"shell ip route"*)
+  if [ "$FAKE_ADB_NO_ROUTE" = "1" ]; then
+    printf 'RTNETLINK answers: No such device\n'
+  else
+    printf 'default via 192.168.1.1 dev wlan0 proto dhcp metric 600\n192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.42 metric 600\n'
+  fi
+  ;;
+*"shell ip -f inet addr show wlan0"*)
+  if [ "$FAKE_ADB_NO_INET" = "1" ]; then
+    printf 'Device "wlan0" does not exist.\n'
+  else
+    printf '3: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000\n    inet 192.168.1.42/24 brd 192.168.1.255 scope global wlan0\n       valid_lft forever preferred_lft forever\n'
+  fi
+  ;;
+*"tcpip "*)
+  for last; do :; done
+  printf 'restarting in TCP mode port: %s\n' "$last"
+  ;;
+*"disconnect"*)
+  printf 'disconnected everything\n'
+  ;;
+*"connect "*)
+  if [ "$FAKE_ADB_CONNECT_FAIL" = "1" ]; then
+    printf 'cannot connect to 192.168.1.42:5555: Connection refused\n'
+  elif [ "$FAKE_ADB_ALREADY" = "1" ]; then
+    printf 'already connected to 192.168.1.42:5555\n'
+  else
+    printf 'connected to 192.168.1.42:5555\n'
+  fi
+  ;;
 esac
 exit 0
 `
@@ -574,5 +604,285 @@ func TestClientCurrentApp(t *testing.T) {
 	}
 	if pkg != "com.example.app" {
 		t.Fatalf("CurrentApp() = %q, want %q", pkg, "com.example.app")
+	}
+}
+
+func TestParseDeviceIP(t *testing.T) {
+	cases := []struct{ name, output, want string }{
+		{
+			"ip route prefers src over gateway",
+			"default via 192.168.1.1 dev wlan0 proto dhcp metric 600\n192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.42 metric 600\n",
+			"192.168.1.42",
+		},
+		{
+			"ip route single line",
+			"10.0.0.0/24 dev wlan0 proto kernel scope link src 10.0.0.5\n",
+			"10.0.0.5",
+		},
+		{
+			"inet addr show wlan0",
+			"3: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000\n    inet 192.168.1.42/24 brd 192.168.1.255 scope global wlan0\n       valid_lft forever preferred_lft forever\n",
+			"192.168.1.42",
+		},
+		{
+			"loopback and link-local skipped",
+			"127.0.0.1/8 dev lo scope host src 127.0.0.1\n169.254.0.0/16 dev wlan0 scope link src 169.254.7.8\ninet 172.16.5.9/24 scope global wlan0\n",
+			"172.16.5.9",
+		},
+		{
+			"first valid token when no src",
+			"default via 10.0.0.1 dev eth0\n",
+			"10.0.0.1",
+		},
+	}
+	for _, c := range cases {
+		got, err := ParseDeviceIP(c.output)
+		if err != nil {
+			t.Fatalf("ParseDeviceIP(%s) unexpected error: %v", c.name, err)
+		}
+		if got != c.want {
+			t.Fatalf("ParseDeviceIP(%s) = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestParseDeviceIPNoValidIP(t *testing.T) {
+	invalid := []string{
+		"",
+		"\n\n",
+		"no addresses here\n",
+		"127.0.0.1/8 dev lo scope host src 127.0.0.1\n",
+		"169.254.3.4/16 dev wlan0 scope link src 169.254.3.4\n",
+		"fe80::1/64 dev wlan0 scope link\n",
+		"inet 127.0.0.1/8 scope host lo\n",
+	}
+	for _, in := range invalid {
+		if got, err := ParseDeviceIP(in); err == nil {
+			t.Fatalf("ParseDeviceIP(%q) = %q, want error", in, got)
+		}
+	}
+}
+
+func TestNormalizeWirelessAddr(t *testing.T) {
+	valid := map[string]string{
+		"192.168.1.42":      "192.168.1.42:5555",
+		"  192.168.1.42  ":  "192.168.1.42:5555",
+		"192.168.1.42:5555": "192.168.1.42:5555",
+		"192.168.1.42:1234": "192.168.1.42:1234",
+		"192.168.1.42:":     "192.168.1.42:5555",
+		"10.0.0.1:1":        "10.0.0.1:1",
+		"10.0.0.1:65535":    "10.0.0.1:65535",
+		"example.com":       "example.com:5555",
+		"example.com:8080":  "example.com:8080",
+	}
+	for in, want := range valid {
+		got, err := NormalizeWirelessAddr(in)
+		if err != nil {
+			t.Fatalf("NormalizeWirelessAddr(%q) unexpected error: %v", in, err)
+		}
+		if got != want {
+			t.Fatalf("NormalizeWirelessAddr(%q) = %q, want %q", in, got, want)
+		}
+	}
+	invalid := []string{
+		"",
+		"   ",
+		"\t\n",
+		":5555",
+		"192.168.1.42:0",
+		"192.168.1.42:65536",
+		"192.168.1.42:99999",
+		"192.168.1.42:-1",
+		"192.168.1.42:abc",
+		"192.168.1.42:+5555",
+		"192.168.1.42:55 55",
+		"192.168.1. 42:5555",
+		"192.168.1.42\t:5555",
+		"192.168.1.42\n:5555",
+		"bad:addr:5555:extra",
+	}
+	for _, in := range invalid {
+		if got, err := NormalizeWirelessAddr(in); err == nil {
+			t.Fatalf("NormalizeWirelessAddr(%q) = %q, want error", in, got)
+		}
+	}
+}
+
+func TestClientDeviceIP(t *testing.T) {
+	c, log := newFakeClient(t, "emulator-5554")
+	ip, err := c.DeviceIP(context.Background())
+	if err != nil {
+		t.Fatalf("DeviceIP() error: %v", err)
+	}
+	if ip != "192.168.1.42" {
+		t.Fatalf("DeviceIP() = %q, want %q", ip, "192.168.1.42")
+	}
+	if got, want := readLog(t, log), "-s emulator-5554 shell ip route"; got != want {
+		t.Fatalf("adb invoked with %q, want %q", got, want)
+	}
+}
+
+func TestClientDeviceIPFallback(t *testing.T) {
+	t.Setenv("FAKE_ADB_NO_ROUTE", "1")
+	c, log := newFakeClient(t, "")
+	ip, err := c.DeviceIP(context.Background())
+	if err != nil {
+		t.Fatalf("DeviceIP() error: %v", err)
+	}
+	if ip != "192.168.1.42" {
+		t.Fatalf("DeviceIP() = %q, want %q", ip, "192.168.1.42")
+	}
+	want := "shell ip route\nshell ip -f inet addr show wlan0"
+	if got := readLog(t, log); got != want {
+		t.Fatalf("adb invoked with %q, want %q", got, want)
+	}
+}
+
+func TestClientDeviceIPNoAddress(t *testing.T) {
+	t.Setenv("FAKE_ADB_NO_ROUTE", "1")
+	t.Setenv("FAKE_ADB_NO_INET", "1")
+	c, _ := newFakeClient(t, "")
+	if _, err := c.DeviceIP(context.Background()); err == nil {
+		t.Fatal("DeviceIP() with no usable address expected error, got nil")
+	}
+}
+
+func TestClientEnableTCPIP(t *testing.T) {
+	ctx := context.Background()
+	c, log := newFakeClient(t, "emulator-5554")
+	if err := c.EnableTCPIP(ctx, 0); err != nil {
+		t.Fatalf("EnableTCPIP(0) error: %v", err)
+	}
+	if got, want := readLog(t, log), "-s emulator-5554 tcpip 5555"; got != want {
+		t.Fatalf("adb invoked with %q, want %q", got, want)
+	}
+
+	c2, log2 := newFakeClient(t, "")
+	if err := c2.EnableTCPIP(ctx, 6666); err != nil {
+		t.Fatalf("EnableTCPIP(6666) error: %v", err)
+	}
+	if got, want := readLog(t, log2), "tcpip 6666"; got != want {
+		t.Fatalf("adb invoked with %q, want %q", got, want)
+	}
+
+	if err := c.EnableTCPIP(ctx, -5); err != nil {
+		t.Fatalf("EnableTCPIP(-5) should default to 5555, got error: %v", err)
+	}
+	if err := c.EnableTCPIP(ctx, 65536); err == nil {
+		t.Fatal("EnableTCPIP(65536) expected error, got nil")
+	}
+	if err := c.EnableTCPIP(ctx, 1<<20); err == nil {
+		t.Fatal("EnableTCPIP(1<<20) expected error, got nil")
+	}
+}
+
+func TestClientConnect(t *testing.T) {
+	ctx := context.Background()
+	c, log := newFakeClient(t, "emulator-5554")
+	if err := c.Connect(ctx, "192.168.1.42"); err != nil {
+		t.Fatalf("Connect() error: %v", err)
+	}
+	// connect must not carry -s <serial>: it is a server-global command.
+	if got, want := readLog(t, log), "connect 192.168.1.42:5555"; got != want {
+		t.Fatalf("adb invoked with %q, want %q", got, want)
+	}
+
+	c2, log2 := newFakeClient(t, "")
+	if err := c2.Connect(ctx, "  192.168.1.42:6000  "); err != nil {
+		t.Fatalf("Connect() error: %v", err)
+	}
+	if got, want := readLog(t, log2), "connect 192.168.1.42:6000"; got != want {
+		t.Fatalf("adb invoked with %q, want %q", got, want)
+	}
+
+	if err := c.Connect(ctx, ""); err == nil {
+		t.Fatal(`Connect("") expected error, got nil`)
+	}
+	if err := c.Connect(ctx, "bad address"); err == nil {
+		t.Fatal("Connect with invalid address expected error, got nil")
+	}
+}
+
+func TestClientConnectAlreadyConnected(t *testing.T) {
+	t.Setenv("FAKE_ADB_ALREADY", "1")
+	c, _ := newFakeClient(t, "")
+	if err := c.Connect(context.Background(), "192.168.1.42:5555"); err != nil {
+		t.Fatalf("Connect() with 'already connected to' output expected success, got: %v", err)
+	}
+}
+
+func TestClientConnectFailure(t *testing.T) {
+	t.Setenv("FAKE_ADB_CONNECT_FAIL", "1")
+	c, _ := newFakeClient(t, "")
+	err := c.Connect(context.Background(), "192.168.1.42:5555")
+	if err == nil {
+		t.Fatal("Connect() with 'cannot connect' output expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "cannot connect") {
+		t.Fatalf("Connect() error = %q, want it to contain the trimmed adb output", err)
+	}
+}
+
+func TestClientDisconnect(t *testing.T) {
+	ctx := context.Background()
+	c, log := newFakeClient(t, "emulator-5554")
+	if err := c.Disconnect(ctx, "192.168.1.42"); err != nil {
+		t.Fatalf("Disconnect() error: %v", err)
+	}
+	// disconnect must not carry -s <serial> either.
+	if got, want := readLog(t, log), "disconnect 192.168.1.42:5555"; got != want {
+		t.Fatalf("adb invoked with %q, want %q", got, want)
+	}
+
+	c2, log2 := newFakeClient(t, "emulator-5554")
+	if err := c2.Disconnect(ctx, ""); err != nil {
+		t.Fatalf(`Disconnect("") error: %v`, err)
+	}
+	if err := c2.Disconnect(ctx, "   "); err != nil {
+		t.Fatalf("Disconnect(whitespace) error: %v", err)
+	}
+	if got, want := readLog(t, log2), "disconnect\ndisconnect"; got != want {
+		t.Fatalf("adb invoked with %q, want %q", got, want)
+	}
+
+	if err := c.Disconnect(ctx, "bad address"); err == nil {
+		t.Fatal("Disconnect with invalid address expected error, got nil")
+	}
+}
+
+func TestClientEnableWireless(t *testing.T) {
+	ctx := context.Background()
+	c, log := newFakeClient(t, "emulator-5554")
+	addr, err := c.EnableWireless(ctx, 0)
+	if err != nil {
+		t.Fatalf("EnableWireless() error: %v", err)
+	}
+	if addr != "192.168.1.42:5555" {
+		t.Fatalf("EnableWireless() = %q, want %q", addr, "192.168.1.42:5555")
+	}
+	want := "-s emulator-5554 shell ip route\n-s emulator-5554 tcpip 5555\nconnect 192.168.1.42:5555"
+	if got := readLog(t, log); got != want {
+		t.Fatalf("adb invoked with %q, want %q", got, want)
+	}
+
+	c2, log2 := newFakeClient(t, "")
+	addr2, err := c2.EnableWireless(ctx, 8888)
+	if err != nil {
+		t.Fatalf("EnableWireless(8888) error: %v", err)
+	}
+	if addr2 != "192.168.1.42:8888" {
+		t.Fatalf("EnableWireless(8888) = %q, want %q", addr2, "192.168.1.42:8888")
+	}
+	want2 := "shell ip route\ntcpip 8888\nconnect 192.168.1.42:8888"
+	if got := readLog(t, log2); got != want2 {
+		t.Fatalf("adb invoked with %q, want %q", got, want2)
+	}
+}
+
+func TestClientEnableWirelessConnectFails(t *testing.T) {
+	t.Setenv("FAKE_ADB_CONNECT_FAIL", "1")
+	c, _ := newFakeClient(t, "")
+	if _, err := c.EnableWireless(context.Background(), 5555); err == nil {
+		t.Fatal("EnableWireless() with failing connect expected error, got nil")
 	}
 }
