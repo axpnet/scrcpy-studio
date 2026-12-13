@@ -151,12 +151,14 @@ func main() {
 		return &adb.Client{ADBPath: state.adbPath, Serial: state.usbSerial}
 	}, logf))
 	settingsTab := buildSettingsTab(state, applyToolchain, logf, refreshStatus)
+	aboutTab := buildAboutTab(state)
 
 	tabs := container.NewAppTabs(
 		container.NewTabItemWithIcon("Schermo", theme.ComputerIcon(), displayTab),
 		container.NewTabItemWithIcon("Fotocamera", theme.MediaPhotoIcon(), cameraTab),
 		container.NewTabItemWithIcon("Wireless", theme.RadioButtonCheckedIcon(), wirelessTab),
 		container.NewTabItemWithIcon("Impostazioni", theme.SettingsIcon(), settingsTab),
+		container.NewTabItemWithIcon("About", theme.InfoIcon(), aboutTab),
 	)
 
 	logTitle := widget.NewLabelWithStyle("Log", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
