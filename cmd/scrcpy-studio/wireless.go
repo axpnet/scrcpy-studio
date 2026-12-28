@@ -32,8 +32,6 @@ type wirelessController interface {
 // to the shared log panel. Background work runs in goroutines and results
 // are applied on the UI thread through state.post.
 func buildWirelessCard(state *appState, tr *i18n.Bundle, newClient func() wirelessController, logf func(string, ...any)) fyne.CanvasObject {
-	client := newClient()
-
 	addrEntry := widget.NewEntry()
 	addrEntry.SetPlaceHolder("192.168.1.50:5555")
 
@@ -91,94 +89,101 @@ func buildWirelessCard(state *appState, tr *i18n.Bundle, newClient func() wirele
 		}
 	}
 
-	if client == nil {
+	if newClient() == nil {
 		wifiStatus.SetText(tr.T("wireless.no_adb"))
+	}
+
+	switchBtn.OnTapped = func() {
+		c := newClient()
+		if c == nil {
+			wifiStatus.SetText(tr.T("wireless.no_adb"))
+			return
+		}
 		applyState(true)
-		led.FillColor = ledIdle
-		led.Refresh()
-	} else {
-		switchBtn.OnTapped = func() {
-			c := newClient()
-			if c == nil {
-				wifiStatus.SetText(tr.T("wireless.no_adb"))
-				return
-			}
-			applyState(true)
-			wifiStatus.SetText(tr.T("wireless.enabling"))
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				addr, err := c.EnableWireless(ctx, 5555)
-				state.post(func() {
-					if err != nil {
-						connected = false
-						applyState(false)
-						wifiStatus.SetText(tr.T("wireless.enable_failed") + ": " + err.Error())
-						logf("wireless enable failed: %v", err)
-						return
-					}
-					connected = true
-					applyState(false)
-					addrEntry.SetText(addr)
-					wifiStatus.SetText(tr.T("wireless.connected") + ": " + addr)
-					logf("wireless enabled on %s", addr)
-				})
-			}()
-		}
-
-		connectBtn.OnTapped = func() {
-			addr := strings.TrimSpace(addrEntry.Text)
-			if addr == "" {
-				wifiStatus.SetText(tr.T("wireless.enter_addr"))
-				return
-			}
-			applyState(true)
-			wifiStatus.SetText(tr.T("wireless.connecting"))
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				err := client.Connect(ctx, addr)
-				state.post(func() {
-					if err != nil {
-						connected = false
-						applyState(false)
-						wifiStatus.SetText(tr.T("wireless.connect_failed") + ": " + err.Error())
-						logf("connect %s failed: %v", addr, err)
-						return
-					}
-					connected = true
-					applyState(false)
-					wifiStatus.SetText(tr.T("wireless.connected") + ": " + addr)
-					logf("connected to %s", addr)
-				})
-			}()
-		}
-
-		disconnectBtn.OnTapped = func() {
-			addr := strings.TrimSpace(addrEntry.Text)
-			if addr == "" {
-				wifiStatus.SetText(tr.T("wireless.enter_addr"))
-				return
-			}
-			applyState(true)
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				err := client.Disconnect(ctx, addr)
-				state.post(func() {
-					if err != nil {
-						applyState(false)
-						wifiStatus.SetText(tr.T("wireless.disconnect_failed") + ": " + err.Error())
-						logf("disconnect %s failed: %v", addr, err)
-						return
-					}
+		wifiStatus.SetText(tr.T("wireless.enabling"))
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			addr, err := c.EnableWireless(ctx, 5555)
+			state.post(func() {
+				if err != nil {
 					connected = false
 					applyState(false)
-					wifiStatus.SetText(tr.T("wireless.disconnected") + ": " + addr)
-					logf("disconnected from %s", addr)
-				})
-			}()
+					wifiStatus.SetText(tr.T("wireless.enable_failed") + ": " + err.Error())
+					logf("wireless enable failed: %v", err)
+					return
+				}
+				connected = true
+				applyState(false)
+				addrEntry.SetText(addr)
+				wifiStatus.SetText(tr.T("wireless.connected") + ": " + addr)
+				logf("wireless enabled on %s", addr)
+			})
+		}()
+	}
+
+	connectBtn.OnTapped = func() {
+		addr := strings.TrimSpace(addrEntry.Text)
+		if addr == "" {
+			wifiStatus.SetText(tr.T("wireless.enter_addr"))
+			return
 		}
+		c := newClient()
+		if c == nil {
+			wifiStatus.SetText(tr.T("wireless.no_adb"))
+			return
+		}
+		applyState(true)
+		wifiStatus.SetText(tr.T("wireless.connecting"))
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err := c.Connect(ctx, addr)
+			state.post(func() {
+				if err != nil {
+					connected = false
+					applyState(false)
+					wifiStatus.SetText(tr.T("wireless.connect_failed") + ": " + err.Error())
+					logf("connect %s failed: %v", addr, err)
+					return
+				}
+				connected = true
+				applyState(false)
+				wifiStatus.SetText(tr.T("wireless.connected") + ": " + addr)
+				logf("connected to %s", addr)
+			})
+		}()
+	}
+
+	disconnectBtn.OnTapped = func() {
+		addr := strings.TrimSpace(addrEntry.Text)
+		if addr == "" {
+			wifiStatus.SetText(tr.T("wireless.enter_addr"))
+			return
+		}
+		c := newClient()
+		if c == nil {
+			wifiStatus.SetText(tr.T("wireless.no_adb"))
+			return
+		}
+		applyState(true)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err := c.Disconnect(ctx, addr)
+			state.post(func() {
+				if err != nil {
+					applyState(false)
+					wifiStatus.SetText(tr.T("wireless.disconnect_failed") + ": " + err.Error())
+					logf("disconnect %s failed: %v", addr, err)
+					return
+				}
+				connected = false
+				applyState(false)
+				wifiStatus.SetText(tr.T("wireless.disconnected") + ": " + addr)
+				logf("disconnected from %s", addr)
+			})
+		}()
 	}
 
 	addrRow := container.NewBorder(nil, nil, nil, container.NewHBox(connectBtn, disconnectBtn), addrEntry)
