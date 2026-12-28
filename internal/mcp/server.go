@@ -31,6 +31,12 @@ const (
 // defaultSwipeDurationMs is used by the swipe tool when duration_ms is omitted.
 const defaultSwipeDurationMs = 300
 
+// maxRequestLineBytes bounds a single newline-delimited JSON-RPC request so a
+// client cannot make the server buffer an unbounded line in memory.
+const maxRequestLineBytes = 4 << 20
+
+var errRequestLineTooLong = fmt.Errorf("mcp: request line exceeds %d bytes", maxRequestLineBytes)
+
 // Device describes one Android device visible to the controller.
 type Device struct {
 	Serial      string `json:"serial"`
@@ -131,7 +137,7 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	go func() {
 		br := bufio.NewReader(r)
 		for {
-			line, err := br.ReadBytes('\n')
+			line, err := readRequestLine(br, maxRequestLineBytes)
 			if len(bytes.TrimSpace(line)) > 0 {
 				select {
 				case lines <- line:
@@ -175,6 +181,23 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 				return err
 			}
 		}
+	}
+}
+
+// readRequestLine reads one newline-terminated line up to limit bytes. It
+// returns errRequestLineTooLong instead of buffering beyond the limit.
+func readRequestLine(br *bufio.Reader, limit int) ([]byte, error) {
+	var line []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(line)+len(frag) > limit {
+			return nil, errRequestLineTooLong
+		}
+		line = append(line, frag...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return line, err
 	}
 }
 
