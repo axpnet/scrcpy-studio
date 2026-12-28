@@ -65,6 +65,35 @@ func TestBundledExtraction(t *testing.T) {
 	}
 }
 
+func TestBundledExtractionIncludesNotices(t *testing.T) {
+	if _, err := fs.Stat(scrcpyFS, bundleRoot+"/"+platformDir()); err != nil {
+		t.Skipf("no bundled scrcpy for %s", platformDir())
+	}
+	isolateCacheDir(t)
+	dir, err := bundledDir()
+	if err != nil {
+		t.Fatalf("bundledDir() error: %v", err)
+	}
+	for _, rel := range []string{
+		"LICENSE",
+		"THIRD_PARTY_NOTICES.md",
+		"licenses/go-modules.txt",
+		"licenses/scrcpy/LICENSE.txt",
+		"licenses/ffmpeg/COPYING.LGPLv2.1",
+		"licenses/libusb/COPYING",
+		"licenses/sdl/LICENSE.txt",
+		"licenses/dav1d/COPYING",
+		"licenses/zlib/LICENSE-1.2.11",
+		"licenses/zlib/LICENSE-1.3.1",
+		"licenses/platform-tools/NOTICE-linux.txt",
+		"licenses/platform-tools/NOTICE-windows.txt",
+	} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			t.Errorf("expected %s in extracted bundle: %v", rel, err)
+		}
+	}
+}
+
 func TestBundledTamperReextracts(t *testing.T) {
 	if _, err := fs.Stat(scrcpyFS, bundleRoot+"/"+platformDir()); err != nil {
 		t.Skipf("no bundled scrcpy for %s", platformDir())
