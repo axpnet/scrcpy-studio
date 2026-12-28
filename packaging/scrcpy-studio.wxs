@@ -59,6 +59,17 @@
                     Source="$(var.NoticesSource)\licenses\ffmpeg\LICENSE.md" />
             </Component>
           </Directory>
+          <Directory Id="LicenceGccDir" Name="gcc">
+            <Component Id="LicenceGcc" Guid="*">
+              <File Id="LicenceGccCopying3File"
+                    Name="COPYING3"
+                    Source="$(var.NoticesSource)\licenses\gcc\COPYING3"
+                    KeyPath="yes" />
+              <File Id="LicenceGccRuntimeFile"
+                    Name="COPYING.RUNTIME"
+                    Source="$(var.NoticesSource)\licenses\gcc\COPYING.RUNTIME" />
+            </Component>
+          </Directory>
           <Directory Id="LicenceLibusbDir" Name="libusb">
             <Component Id="LicenceLibusb" Guid="*">
               <File Id="LicenceLibusbCopyingFile"
@@ -68,6 +79,17 @@
               <File Id="LicenceLibusbAuthorsFile"
                     Name="AUTHORS"
                     Source="$(var.NoticesSource)\licenses\libusb\AUTHORS" />
+            </Component>
+          </Directory>
+          <Directory Id="LicenceMingwW64Dir" Name="mingw-w64">
+            <Component Id="LicenceMingwW64" Guid="*">
+              <File Id="LicenceMingwW64CopyingFile"
+                    Name="COPYING"
+                    Source="$(var.NoticesSource)\licenses\mingw-w64\COPYING"
+                    KeyPath="yes" />
+              <File Id="LicenceMingwW64RuntimeFile"
+                    Name="COPYING.MinGW-w64-runtime.txt"
+                    Source="$(var.NoticesSource)\licenses\mingw-w64\COPYING.MinGW-w64-runtime.txt" />
             </Component>
           </Directory>
           <Directory Id="LicencePlatformToolsDir" Name="platform-tools">
@@ -161,7 +183,9 @@
       <ComponentRef Id="GoModuleNotices" />
       <ComponentRef Id="LicenceDav1d" />
       <ComponentRef Id="LicenceFFmpeg" />
+      <ComponentRef Id="LicenceGcc" />
       <ComponentRef Id="LicenceLibusb" />
+      <ComponentRef Id="LicenceMingwW64" />
       <ComponentRef Id="LicencePlatformTools" />
       <ComponentRef Id="LicenceScrcpy" />
       <ComponentRef Id="LicenceSDL" />
