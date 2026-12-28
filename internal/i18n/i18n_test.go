@@ -117,6 +117,17 @@ func TestNew(t *testing.T) {
 	}
 }
 
+func TestSessionStatusMessages(t *testing.T) {
+	for _, code := range concreteLangs {
+		b := New(code)
+		for _, key := range []string{"status.scrcpy_not_found", "status.session_active", "status.session_stopped"} {
+			if got := b.T(key); got == "" || got == key {
+				t.Errorf("language %q: T(%q) = %q, want a translation", code, key, got)
+			}
+		}
+	}
+}
+
 func TestT(t *testing.T) {
 	b := New("it")
 	if got := b.T("tab.settings"); got != "Impostazioni" {
