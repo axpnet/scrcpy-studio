@@ -24,6 +24,111 @@
                 Source="$(var.ExeSource)"
                 KeyPath="yes" />
         </Component>
+        <Component Id="ProjectNotices" Guid="*">
+          <File Id="ProjectLicenseFile"
+                Name="LICENSE"
+                Source="$(var.NoticesSource)\LICENSE"
+                KeyPath="yes" />
+          <File Id="ThirdPartyNoticesFile"
+                Name="THIRD_PARTY_NOTICES.md"
+                Source="$(var.NoticesSource)\THIRD_PARTY_NOTICES.md" />
+        </Component>
+        <Directory Id="LicensesDir" Name="licenses">
+          <Component Id="GoModuleNotices" Guid="*">
+            <File Id="GoModuleNoticesFile"
+                  Name="go-modules.txt"
+                  Source="$(var.NoticesSource)\licenses\go-modules.txt"
+                  KeyPath="yes" />
+          </Component>
+          <Directory Id="LicenceDav1dDir" Name="dav1d">
+            <Component Id="LicenceDav1d" Guid="*">
+              <File Id="LicenceDav1dFile"
+                    Name="COPYING"
+                    Source="$(var.NoticesSource)\licenses\dav1d\COPYING"
+                    KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Directory Id="LicenceFFmpegDir" Name="ffmpeg">
+            <Component Id="LicenceFFmpeg" Guid="*">
+              <File Id="LicenceFFmpegLgplFile"
+                    Name="COPYING.LGPLv2.1"
+                    Source="$(var.NoticesSource)\licenses\ffmpeg\COPYING.LGPLv2.1"
+                    KeyPath="yes" />
+              <File Id="LicenceFFmpegReadmeFile"
+                    Name="LICENSE.md"
+                    Source="$(var.NoticesSource)\licenses\ffmpeg\LICENSE.md" />
+            </Component>
+          </Directory>
+          <Directory Id="LicenceLibusbDir" Name="libusb">
+            <Component Id="LicenceLibusb" Guid="*">
+              <File Id="LicenceLibusbCopyingFile"
+                    Name="COPYING"
+                    Source="$(var.NoticesSource)\licenses\libusb\COPYING"
+                    KeyPath="yes" />
+              <File Id="LicenceLibusbAuthorsFile"
+                    Name="AUTHORS"
+                    Source="$(var.NoticesSource)\licenses\libusb\AUTHORS" />
+            </Component>
+          </Directory>
+          <Directory Id="LicencePlatformToolsDir" Name="platform-tools">
+            <Component Id="LicencePlatformTools" Guid="*">
+              <File Id="LicencePlatformToolsLinuxFile"
+                    Name="NOTICE-linux.txt"
+                    Source="$(var.NoticesSource)\licenses\platform-tools\NOTICE-linux.txt"
+                    KeyPath="yes" />
+              <File Id="LicencePlatformToolsWindowsFile"
+                    Name="NOTICE-windows.txt"
+                    Source="$(var.NoticesSource)\licenses\platform-tools\NOTICE-windows.txt" />
+              <File Id="LicencePlatformToolsDarwinFile"
+                    Name="NOTICE-darwin.txt"
+                    Source="$(var.NoticesSource)\licenses\platform-tools\NOTICE-darwin.txt" />
+            </Component>
+          </Directory>
+          <Directory Id="LicenceScrcpyDir" Name="scrcpy">
+            <Component Id="LicenceScrcpy" Guid="*">
+              <File Id="LicenceScrcpyFile"
+                    Name="LICENSE.txt"
+                    Source="$(var.NoticesSource)\licenses\scrcpy\LICENSE.txt"
+                    KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Directory Id="LicenceSDLDir" Name="sdl">
+            <Component Id="LicenceSDL" Guid="*">
+              <File Id="LicenceSDLFile"
+                    Name="LICENSE.txt"
+                    Source="$(var.NoticesSource)\licenses\sdl\LICENSE.txt"
+                    KeyPath="yes" />
+            </Component>
+            <Directory Id="LicenceSDLHidapiDir" Name="hidapi">
+              <Component Id="LicenceSDLHidapi" Guid="*">
+                <File Id="LicenceSDLHidapiReadmeFile"
+                      Name="LICENSE.txt"
+                      Source="$(var.NoticesSource)\licenses\sdl\hidapi\LICENSE.txt"
+                      KeyPath="yes" />
+                <File Id="LicenceSDLHidapiGplFile"
+                      Name="LICENSE-gpl3.txt"
+                      Source="$(var.NoticesSource)\licenses\sdl\hidapi\LICENSE-gpl3.txt" />
+                <File Id="LicenceSDLHidapiBsdFile"
+                      Name="LICENSE-bsd.txt"
+                      Source="$(var.NoticesSource)\licenses\sdl\hidapi\LICENSE-bsd.txt" />
+                <File Id="LicenceSDLHidapiOrigFile"
+                      Name="LICENSE-orig.txt"
+                      Source="$(var.NoticesSource)\licenses\sdl\hidapi\LICENSE-orig.txt" />
+              </Component>
+            </Directory>
+          </Directory>
+          <Directory Id="LicenceZlibDir" Name="zlib">
+            <Component Id="LicenceZlib" Guid="*">
+              <File Id="LicenceZlib1211File"
+                    Name="LICENSE-1.2.11"
+                    Source="$(var.NoticesSource)\licenses\zlib\LICENSE-1.2.11"
+                    KeyPath="yes" />
+              <File Id="LicenceZlib131File"
+                    Name="LICENSE-1.3.1"
+                    Source="$(var.NoticesSource)\licenses\zlib\LICENSE-1.3.1" />
+            </Component>
+          </Directory>
+        </Directory>
       </Directory>
     </StandardDirectory>
 
@@ -52,6 +157,16 @@
              Level="1"
              ConfigurableDirectory="INSTALLFOLDER">
       <ComponentRef Id="ScrcpyStudioExe" />
+      <ComponentRef Id="ProjectNotices" />
+      <ComponentRef Id="GoModuleNotices" />
+      <ComponentRef Id="LicenceDav1d" />
+      <ComponentRef Id="LicenceFFmpeg" />
+      <ComponentRef Id="LicenceLibusb" />
+      <ComponentRef Id="LicencePlatformTools" />
+      <ComponentRef Id="LicenceScrcpy" />
+      <ComponentRef Id="LicenceSDL" />
+      <ComponentRef Id="LicenceSDLHidapi" />
+      <ComponentRef Id="LicenceZlib" />
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
   </Package>
