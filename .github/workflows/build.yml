@@ -1,8 +1,7 @@
 name: Build
 
+# Manual only: artifacts of a private repo count against the account's Actions storage.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +28,7 @@ jobs:
         with:
           name: scrcpy-studio-linux-x86_64
           path: scrcpy-studio-linux-x86_64.tar.gz
-          retention-days: 14
+          retention-days: 1
 
   windows:
     runs-on: windows-latest
@@ -49,4 +48,4 @@ jobs:
         with:
           name: scrcpy-studio-windows-x64
           path: scrcpy-studio-windows-x64.zip
-          retention-days: 14
+          retention-days: 1
