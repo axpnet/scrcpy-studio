@@ -410,10 +410,12 @@ func (s *Session) Wait() error {
 	case <-drained:
 	case <-time.After(outputDrainGrace):
 		// A descendant may still hold the write ends open. Stop forwarding
-		// and close the read ends so the reader goroutines can exit.
+		// and close the read ends so the reader goroutines can exit. Close
+		// asynchronously: on Windows a synchronous pipe close can block
+		// until a pending ReadFile returns (until the descendant exits).
 		s.finished.Store(true)
 		for _, r := range s.pipes {
-			_ = r.Close()
+			go func(r *os.File) { _ = r.Close() }(r)
 		}
 	}
 	s.finished.Store(true)
