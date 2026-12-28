@@ -2,6 +2,8 @@ module github.com/axpnet/scrcpy-studio
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require fyne.io/fyne/v2 v2.8.4
 
 require (
