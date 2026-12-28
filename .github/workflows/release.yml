@@ -74,6 +74,9 @@ jobs:
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist\package-windows\
           Copy-Item -Recurse -Force licenses dist\package-windows\licenses
           Compress-Archive -Path dist\package-windows\* -DestinationPath "scrcpy-studio-$env:TAG-windows-x64.zip" -Force
+      - name: Check MSI licence manifest
+        shell: bash
+        run: bash scripts/check-msi-licenses.sh
       - name: Install WiX
         run: dotnet tool install --global wix --version 5.0.2
       - name: Build Windows MSI
