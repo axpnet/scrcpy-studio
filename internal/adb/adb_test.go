@@ -6,6 +6,7 @@ package adb
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -310,74 +311,92 @@ func TestParseCurrentApp(t *testing.T) {
 	}
 }
 
-// fakeADBScript is a stand-in adb executable: it logs its arguments to
-// $FAKE_ADB_LOG and prints canned output for the subcommands used in tests.
-const fakeADBScript = `#!/bin/sh
-printf '%s\n' "$*" >> "$FAKE_ADB_LOG"
-case "$*" in
-*"devices -l"*)
-  printf 'List of devices attached\nemulator-5554\tdevice product:sdk_gphone model:sdk_gphone device:emu64a transport_id:7\n192.168.0.2:5555\toffline\n'
-  ;;
-*"exec-out screencap -p"*)
-  if [ "$FAKE_ADB_BAD_PNG" = "1" ]; then
-    printf 'this is not a png'
-  else
-    printf '\211PNG\r\n\032\nFAKEPNGDATA'
-  fi
-  ;;
-*"uiautomator dump /dev/tty"*)
-  printf 'UI hier dumped to: /dev/tty\n<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n<hierarchy rotation="0"><node index="0" text="OK" resource-id="com.example:id/ok" class="android.widget.Button" package="com.example" clickable="true" enabled="true" bounds="[10,20][110,220]"><node text="Cancel" class="android.widget.Button" package="com.example" clickable="false" enabled="true" bounds="[0,0][50,60]"/></node></hierarchy>\ntrailing garbage\n'
-  ;;
-*"dumpsys window"*)
-  printf '  mCurrentFocus=Window{abc123 u0 com.example.app/com.example.MainActivity}\n'
-  ;;
-*"pm list packages"*)
-  printf 'package:com.example.b\npackage:com.example.a\n'
-  ;;
-*"shell ip route"*)
-  if [ "$FAKE_ADB_NO_ROUTE" = "1" ]; then
-    printf 'RTNETLINK answers: No such device\n'
-  else
-    printf 'default via 192.168.1.1 dev wlan0 proto dhcp metric 600\n192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.42 metric 600\n'
-  fi
-  ;;
-*"shell ip -f inet addr show wlan0"*)
-  if [ "$FAKE_ADB_NO_INET" = "1" ]; then
-    printf 'Device "wlan0" does not exist.\n'
-  else
-    printf '3: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000\n    inet 192.168.1.42/24 brd 192.168.1.255 scope global wlan0\n       valid_lft forever preferred_lft forever\n'
-  fi
-  ;;
-*"tcpip "*)
-  for last; do :; done
-  printf 'restarting in TCP mode port: %s\n' "$last"
-  ;;
-*"disconnect"*)
-  printf 'disconnected everything\n'
-  ;;
-*"connect "*)
-  if [ "$FAKE_ADB_CONNECT_FAIL" = "1" ]; then
-    printf 'cannot connect to 192.168.1.42:5555: Connection refused\n'
-  elif [ "$FAKE_ADB_ALREADY" = "1" ]; then
-    printf 'already connected to 192.168.1.42:5555\n'
-  else
-    printf 'connected to 192.168.1.42:5555\n'
-  fi
-  ;;
-esac
-exit 0
-`
+// TestMain lets the test binary double as the fake adb executable: the client
+// under test launches it again with FAKE_ADB_LOG set. A shell script would not
+// run on Windows.
+func TestMain(m *testing.M) {
+	if logPath := os.Getenv("FAKE_ADB_LOG"); logPath != "" {
+		os.Exit(runFakeADB(logPath, os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
 
-// newFakeClient installs the fake adb executable and returns a client plus
-// the path of the file where the fake logs every invocation.
+// runFakeADB logs its arguments to logPath, prints canned output for the
+// subcommands used in tests and returns the process exit code.
+func runFakeADB(logPath string, args []string) int {
+	line := strings.Join(args, " ")
+	log, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fake adb:", err)
+		return 1
+	}
+	_, err = fmt.Fprintln(log, line)
+	if closeErr := log.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fake adb:", err)
+		return 1
+	}
+	fmt.Print(fakeADBOutput(line))
+	return 0
+}
+
+func fakeADBOutput(line string) string {
+	enabled := func(name string) bool { return os.Getenv(name) == "1" }
+	switch {
+	case strings.Contains(line, "devices -l"):
+		return "List of devices attached\nemulator-5554\tdevice product:sdk_gphone model:sdk_gphone device:emu64a transport_id:7\n192.168.0.2:5555\toffline\n"
+	case strings.Contains(line, "exec-out screencap -p"):
+		if enabled("FAKE_ADB_BAD_PNG") {
+			return "this is not a png"
+		}
+		return "\x89PNG\r\n\x1a\nFAKEPNGDATA"
+	case strings.Contains(line, "uiautomator dump /dev/tty"):
+		return `UI hier dumped to: /dev/tty
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<hierarchy rotation="0"><node index="0" text="OK" resource-id="com.example:id/ok" class="android.widget.Button" package="com.example" clickable="true" enabled="true" bounds="[10,20][110,220]"><node text="Cancel" class="android.widget.Button" package="com.example" clickable="false" enabled="true" bounds="[0,0][50,60]"/></node></hierarchy>
+trailing garbage
+`
+	case strings.Contains(line, "dumpsys window"):
+		return "  mCurrentFocus=Window{abc123 u0 com.example.app/com.example.MainActivity}\n"
+	case strings.Contains(line, "pm list packages"):
+		return "package:com.example.b\npackage:com.example.a\n"
+	case strings.Contains(line, "shell ip route"):
+		if enabled("FAKE_ADB_NO_ROUTE") {
+			return "RTNETLINK answers: No such device\n"
+		}
+		return "default via 192.168.1.1 dev wlan0 proto dhcp metric 600\n192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.42 metric 600\n"
+	case strings.Contains(line, "shell ip -f inet addr show wlan0"):
+		if enabled("FAKE_ADB_NO_INET") {
+			return "Device \"wlan0\" does not exist.\n"
+		}
+		return "3: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000\n    inet 192.168.1.42/24 brd 192.168.1.255 scope global wlan0\n       valid_lft forever preferred_lft forever\n"
+	case strings.Contains(line, "tcpip "):
+		return "restarting in TCP mode port: " + line[strings.LastIndex(line, " ")+1:] + "\n"
+	case strings.Contains(line, "disconnect"):
+		return "disconnected everything\n"
+	case strings.Contains(line, "connect "):
+		switch {
+		case enabled("FAKE_ADB_CONNECT_FAIL"):
+			return "cannot connect to 192.168.1.42:5555: Connection refused\n"
+		case enabled("FAKE_ADB_ALREADY"):
+			return "already connected to 192.168.1.42:5555\n"
+		}
+		return "connected to 192.168.1.42:5555\n"
+	}
+	return ""
+}
+
+// newFakeClient returns a client that runs the fake adb (see TestMain) plus the
+// path of the file where the fake logs every invocation.
 func newFakeClient(t *testing.T, serial string) (*Client, string) {
 	t.Helper()
-	dir := t.TempDir()
-	logPath := filepath.Join(dir, "args.log")
-	adbPath := filepath.Join(dir, "adb")
-	if err := os.WriteFile(adbPath, []byte(fakeADBScript), 0o755); err != nil {
-		t.Fatalf("write fake adb: %v", err)
+	adbPath, err := os.Executable()
+	if err != nil {
+		t.Fatalf("locate test binary: %v", err)
 	}
+	logPath := filepath.Join(t.TempDir(), "args.log")
 	t.Setenv("FAKE_ADB_LOG", logPath)
 	return &Client{ADBPath: adbPath, Serial: serial}, logPath
 }
