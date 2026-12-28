@@ -693,6 +693,7 @@ func TestNormalizeWirelessAddr(t *testing.T) {
 		"10.0.0.1:65535":    "10.0.0.1:65535",
 		"example.com":       "example.com:5555",
 		"example.com:8080":  "example.com:8080",
+		"my-device.local:7": "my-device.local:7",
 	}
 	for in, want := range valid {
 		got, err := NormalizeWirelessAddr(in)
@@ -719,6 +720,15 @@ func TestNormalizeWirelessAddr(t *testing.T) {
 		"192.168.1.42\t:5555",
 		"192.168.1.42\n:5555",
 		"bad:addr:5555:extra",
+		"-device:5555",
+		"device-:5555",
+		"host;rm:5555",
+		"host_name:5555",
+		"a..b:5555",
+		".device:5555",
+		"device.:5555",
+		strings.Repeat("a", 64) + ".com:5555",
+		strings.Repeat("a", 250) + ".com:5555",
 	}
 	for _, in := range invalid {
 		if got, err := NormalizeWirelessAddr(in); err == nil {
