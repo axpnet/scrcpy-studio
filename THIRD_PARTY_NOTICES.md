@@ -220,16 +220,8 @@ The relied-on LGPL-2.1 section 6 clause reads:
 >     the user installs one, as long as the modified version is
 >     interface-compatible with the version that the work was made with.
 
-**Unmet obligation on Linux:** The Linux `scrcpy` executable statically
-links FFmpeg and libusb. LGPL-2.1 section 6(a) requires accompanying an
-executable linked with the library with the complete machine-readable "work
-that uses the Library" as object code and/or source code so the user can
-modify the library and relink a modified executable. This distribution does
-not provide object files, a relinkable work, or a buildable copy of the
-statically linked `scrcpy` binary; the upstream source and build-script URLs
-above are not sufficient to relink the shipped binary. Section 6(b) does not
-apply on Linux because those libraries are not shared libraries there.
-Consequently, the LGPL-2.1 section 6 static-linking obligation is **not met**
-for the Linux release. On Windows, FFmpeg and libusb are separate DLLs that
-users can replace, but the notice, license-text, and source-availability
-requirements still apply.
+**Status:** no binary release of scrcpy-studio is published at this time.
+The Linux `scrcpy` executable statically links FFmpeg and libusb, while
+Windows uses separate DLLs. The first public binary release will carry the
+source archives of scrcpy, FFmpeg, and libusb next to the binaries, so that
+a user can modify the libraries and rebuild and relink `scrcpy`.

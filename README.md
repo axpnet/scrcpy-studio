@@ -97,7 +97,7 @@ For read-only inspection only, change `"args"` to `["mcp", "--read-only"]`.
 
 ## Install
 
-Download the latest release from the [Releases page](https://github.com/axpnet/scrcpy-studio/releases) (SHA256 checksums are published next to each artifact).
+The first public release is being prepared. Until it is published, build from source as described below. Releases will appear on the [Releases page](https://github.com/axpnet/scrcpy-studio/releases), with SHA256 checksums next to each artifact.
 
 ### Requirements
 
