@@ -17,7 +17,8 @@ contacts the network.
 Release builds embed the official scrcpy release binaries (`scrcpy`, `adb`,
 `scrcpy-server`, plus platform DLLs on Windows). They are downloaded at
 build time by `scripts/fetch-scrcpy.sh` from the official Genymobile GitHub
-releases and verified against upstream `SHA256SUMS.txt` before embedding.
+releases and verified against the SHA-256 values pinned in that script
+before embedding.
 At first run the embedded binaries are extracted to the per-user cache
 directory (`scrcpy-studio/<version>/<platform>` under the OS cache dir).
 On later runs the extracted files are re-verified byte-for-byte against the
@@ -49,10 +50,10 @@ single instance.
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities privately through
-[GitHub Security Advisories](https://github.com/axpnet/scrcpy-studio/security/advisories/new)
-(a "Report a vulnerability" form is available on the Security tab once the
-repository is public), or contact the maintainer directly.
+Please report vulnerabilities privately through GitHub's private
+vulnerability reporting on the Security tab of this repository (the
+"Report a vulnerability" form is enabled by the owner after publication).
+Do not report vulnerabilities in public issues or pull requests.
 
 Please include: affected version/commit, OS, Go version (if built from
 source), steps to reproduce, and the observed security impact. Do not
