@@ -684,16 +684,20 @@ func TestParseDeviceIPNoValidIP(t *testing.T) {
 
 func TestNormalizeWirelessAddr(t *testing.T) {
 	valid := map[string]string{
-		"192.168.1.42":      "192.168.1.42:5555",
-		"  192.168.1.42  ":  "192.168.1.42:5555",
-		"192.168.1.42:5555": "192.168.1.42:5555",
-		"192.168.1.42:1234": "192.168.1.42:1234",
-		"192.168.1.42:":     "192.168.1.42:5555",
-		"10.0.0.1:1":        "10.0.0.1:1",
-		"10.0.0.1:65535":    "10.0.0.1:65535",
-		"example.com":       "example.com:5555",
-		"example.com:8080":  "example.com:8080",
-		"my-device.local:7": "my-device.local:7",
+		"192.168.1.42":                            "192.168.1.42:5555",
+		"  192.168.1.42  ":                        "192.168.1.42:5555",
+		"192.168.1.42:5555":                       "192.168.1.42:5555",
+		"192.168.1.42:1234":                       "192.168.1.42:1234",
+		"192.168.1.42:":                           "192.168.1.42:5555",
+		"10.0.0.1:1":                              "10.0.0.1:1",
+		"10.0.0.1:65535":                          "10.0.0.1:65535",
+		"example.com":                             "example.com:5555",
+		"example.com:8080":                        "example.com:8080",
+		"my-device.local:7":                       "my-device.local:7",
+		"host_name:5555":                          "host_name:5555",
+		"device.:5555":                            "device.:5555",
+		"adb-SERIAL._adb-tls-connect._tcp.":       "adb-SERIAL._adb-tls-connect._tcp.:5555",
+		"adb-SERIAL._adb-tls-connect._tcp.:37000": "adb-SERIAL._adb-tls-connect._tcp.:37000",
 	}
 	for in, want := range valid {
 		got, err := NormalizeWirelessAddr(in)
@@ -723,10 +727,11 @@ func TestNormalizeWirelessAddr(t *testing.T) {
 		"-device:5555",
 		"device-:5555",
 		"host;rm:5555",
-		"host_name:5555",
 		"a..b:5555",
 		".device:5555",
-		"device.:5555",
+		"device..:5555",
+		"adb-SERIAL._adb-tls-connect._tcp..:5555",
+		"host name:5555",
 		strings.Repeat("a", 64) + ".com:5555",
 		strings.Repeat("a", 250) + ".com:5555",
 	}

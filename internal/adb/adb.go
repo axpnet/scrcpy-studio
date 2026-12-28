@@ -706,13 +706,19 @@ func parseDeviceIPv4(s string) net.IP {
 
 // validateWirelessHost rejects malformed host names and strings that could
 // be parsed as an adb option or shell input. It accepts IPv4 addresses and
-// DNS-style host names (letters, digits, hyphens and dots), not IPv6 yet.
+// DNS-style host names (letters, digits, hyphens, underscores and dots,
+// including a single trailing dot), not IPv6 yet. Underscores and the
+// trailing dot are needed for Android mDNS service names such as
+// adb-SERIAL._adb-tls-connect._tcp.
 func validateWirelessHost(host string) error {
 	if len(host) > 253 {
 		return fmt.Errorf("adb: wireless host %q is too long", host)
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
 		return nil
+	}
+	if strings.HasSuffix(host, ".") {
+		host = strings.TrimSuffix(host, ".")
 	}
 	for _, label := range strings.Split(host, ".") {
 		if label == "" || len(label) > 63 {
@@ -723,7 +729,7 @@ func validateWirelessHost(host string) error {
 		}
 		for _, r := range label {
 			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') &&
-				(r < '0' || r > '9') && r != '-' {
+				(r < '0' || r > '9') && r != '-' && r != '_' {
 				return fmt.Errorf("adb: invalid host %q in wireless address", host)
 			}
 		}
@@ -734,8 +740,9 @@ func validateWirelessHost(host string) error {
 // NormalizeWirelessAddr validates and normalizes a Wi-Fi ADB address. The
 // input is trimmed; empty values and control or whitespace characters are
 // rejected. When the port is missing, the default 5555 is appended. The
-// host must be a valid IPv4 address or DNS-style host name, and the port
-// must be in the 1-65535 range. It returns the normalized host:port form.
+// host must be a valid IPv4 address or DNS-style host name (including mDNS
+// names with underscores and an optional trailing dot), and the port must be
+// in the 1-65535 range. It returns the normalized host:port form.
 func NormalizeWirelessAddr(addr string) (string, error) {
 	addr = strings.TrimSpace(addr)
 	if addr == "" {
