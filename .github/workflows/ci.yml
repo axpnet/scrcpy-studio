@@ -20,6 +20,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Check MSI licence manifest
+        shell: bash
+        run: bash scripts/check-msi-licenses.sh
+
       - name: Install Linux GUI build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libgtk-3-dev libxxf86vm-dev pkg-config
