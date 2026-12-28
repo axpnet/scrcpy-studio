@@ -171,3 +171,31 @@ func TestSessionForwardsOutputAndWait(t *testing.T) {
 		t.Fatalf("forwarded output = %q, want helper-out and helper-err lines", joined)
 	}
 }
+
+// TestSessionForwardsOutputRepeatedly guards against a race where Wait
+// closed the stdout/stderr pipes before the reader goroutines had drained
+// output written just before the child exited.
+func TestSessionForwardsOutputRepeatedly(t *testing.T) {
+	t.Setenv("GO_WANT_HELPER_WORKER", "1")
+	for i := 0; i < 100; i++ {
+		var mu sync.Mutex
+		var lines []string
+		s, err := Start(os.Args[0], []string{"-test.run=TestHelperProcess", "--"}, func(line string) {
+			mu.Lock()
+			lines = append(lines, line)
+			mu.Unlock()
+		})
+		if err != nil {
+			t.Fatalf("iteration %d: Start: %v", i, err)
+		}
+		if err := s.Wait(); err == nil {
+			t.Fatalf("iteration %d: Wait() = nil, want exit error from helper", i)
+		}
+		mu.Lock()
+		joined := strings.Join(lines, "\n")
+		mu.Unlock()
+		if !strings.Contains(joined, "helper-out") || !strings.Contains(joined, "helper-err") {
+			t.Fatalf("iteration %d: forwarded output = %q, want helper-out and helper-err lines", i, joined)
+		}
+	}
+}

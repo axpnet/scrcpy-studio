@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -323,6 +324,7 @@ var outputDrainGrace = 2 * time.Second
 type Session struct {
 	cmd      *exec.Cmd
 	readers  sync.WaitGroup
+	pipes    []*os.File
 	finished atomic.Bool
 }
 
@@ -339,21 +341,41 @@ func Start(name string, args []string, onOutput func(line string)) (*Session, er
 		}
 		return s, nil
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Use explicit os.Pipe pairs rather than StdoutPipe/StderrPipe:
+	// cmd.Wait closes StdoutPipe/StderrPipe descriptors as soon as the
+	// process exits, which can race with the reader goroutines and drop
+	// output that was already written. With our own pipes cmd.Wait leaves
+	// the read ends open until Wait has drained them (bounded by
+	// outputDrainGrace).
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
 		return nil, err
 	}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 	if err := cmd.Start(); err != nil {
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		_ = stderrR.Close()
+		_ = stderrW.Close()
 		return nil, err
 	}
-	for _, r := range []interface{ Read([]byte) (int, error) }{stdout, stderr} {
+	// The child has its own copies of the write ends; close ours so the
+	// readers see EOF when the child (and any descendants) exit.
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
+	s.pipes = []*os.File{stdoutR, stderrR}
+	for _, r := range s.pipes {
 		s.readers.Add(1)
-		go func(r interface{ Read([]byte) (int, error) }) {
+		go func(r *os.File) {
 			defer s.readers.Done()
+			defer r.Close()
 			sc := bufio.NewScanner(r)
 			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 			for sc.Scan() {
@@ -387,6 +409,12 @@ func (s *Session) Wait() error {
 	select {
 	case <-drained:
 	case <-time.After(outputDrainGrace):
+		// A descendant may still hold the write ends open. Stop forwarding
+		// and close the read ends so the reader goroutines can exit.
+		s.finished.Store(true)
+		for _, r := range s.pipes {
+			_ = r.Close()
+		}
 	}
 	s.finished.Store(true)
 	return err
