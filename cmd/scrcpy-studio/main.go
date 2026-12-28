@@ -383,7 +383,7 @@ func buildDisplayTab(state *appState, tr *i18n.Bundle, logf func(string, ...any)
 			logf("invalid display args: %v", err)
 			return
 		}
-		startProcess(state, args, "display", setRunning, status, logf)
+		startProcess(state, tr, args, "display", setRunning, status, logf)
 	})
 	launchBtn.Importance = widget.HighImportance
 	stopBtn = widget.NewButtonWithIcon(tr.T("btn.stop"), theme.MediaStopIcon(), func() { stopSession(state, logf) })
@@ -576,7 +576,7 @@ func buildCameraTab(state *appState, tr *i18n.Bundle, logf func(string, ...any),
 			logf("invalid camera args: %v", err)
 			return
 		}
-		startProcess(state, args, "camera", setRunning, status, logf)
+		startProcess(state, tr, args, "camera", setRunning, status, logf)
 	})
 	launchBtn.Importance = widget.HighImportance
 	stopBtn = widget.NewButtonWithIcon(tr.T("btn.stop"), theme.MediaStopIcon(), func() { stopSession(state, logf) })
@@ -734,13 +734,13 @@ func stopSession(state *appState, logf func(string, ...any)) {
 	// goroutine in startProcess once the process has actually exited.
 }
 
-func startProcess(state *appState, args []string, label string, setRunning func(bool), status *widget.Label, logf func(string, ...any)) {
+func startProcess(state *appState, tr *i18n.Bundle, args []string, label string, setRunning func(bool), status *widget.Label, logf func(string, ...any)) {
 	if state.scrcpyPath == "" {
-		status.SetText("scrcpy non trovato")
+		status.SetText(tr.T("status.scrcpy_not_found"))
 		return
 	}
 	if state.session != nil {
-		logf("una sessione e' gia' attiva")
+		logf("%s", tr.T("status.session_active"))
 		return
 	}
 	if state.activeSerial != "" {
@@ -769,7 +769,7 @@ func startProcess(state *appState, args []string, label string, setRunning func(
 			state.sessionLabel = ""
 			setRunning(false)
 			if state.stopping {
-				logf("scrcpy fermato")
+				logf("%s", tr.T("status.session_stopped"))
 			} else if err != nil {
 				logf("scrcpy exited: %v", err)
 			} else {
