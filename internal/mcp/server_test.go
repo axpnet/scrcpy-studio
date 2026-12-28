@@ -536,6 +536,20 @@ func TestUnknownMethod(t *testing.T) {
 	}
 }
 
+func TestOversizedRequestLine(t *testing.T) {
+	ctrl := newMockController()
+	srv := NewServer(ctrl, Options{})
+	input := strings.Repeat("x", maxRequestLineBytes+1) + "\n"
+	var out bytes.Buffer
+	err := srv.Serve(context.Background(), strings.NewReader(input), &out)
+	if !errors.Is(err, errRequestLineTooLong) {
+		t.Fatalf("Serve error = %v, want errRequestLineTooLong", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("Serve wrote %q, want no output", out.String())
+	}
+}
+
 func TestInvalidJSON(t *testing.T) {
 	resp := call(t, newMockController(), Options{}, `{this is not json`)
 	rawErr, ok := resp["error"]
