@@ -539,11 +539,11 @@ func TestUnknownMethod(t *testing.T) {
 func TestOversizedRequestLine(t *testing.T) {
 	ctrl := newMockController()
 	srv := NewServer(ctrl, Options{})
-	input := strings.Repeat("x", maxRequestLineBytes+1) + "\n"
+	input := strings.Repeat("x", (4<<20)+1) + "\n"
 	var out bytes.Buffer
 	err := srv.Serve(context.Background(), strings.NewReader(input), &out)
-	if !errors.Is(err, errRequestLineTooLong) {
-		t.Fatalf("Serve error = %v, want errRequestLineTooLong", err)
+	if err == nil || !strings.Contains(err.Error(), "request line exceeds") {
+		t.Fatalf("Serve error = %v, want an oversized request line error", err)
 	}
 	if out.Len() != 0 {
 		t.Fatalf("Serve wrote %q, want no output", out.String())
