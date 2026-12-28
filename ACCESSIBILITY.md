@@ -5,7 +5,8 @@ scrcpy-studio is built with Go and Fyne. Fyne provides keyboard navigation for s
 ## Current support
 
 - Keyboard navigation: standard Fyne widgets are reachable with Tab, buttons activate with Enter/Space and selects open with keyboard input.
-- The interface labels are currently in Italian.
+- The interface is translated into English, Italian, Spanish, French, German,
+  Portuguese and Simplified Chinese.
 - The app follows the system theme/fonts provided by Fyne.
 
 ## Known limitations
@@ -18,5 +19,5 @@ scrcpy-studio is built with Go and Fyne. Fyne provides keyboard navigation for s
 ## Roadmap
 
 - Add explicit shortcuts for detect/launch/stop.
-- Add English locale and make UI strings translatable.
+- Add more interface languages beyond the seven currently supported.
 - Add a high-contrast style option and a shortcuts reference in the app.

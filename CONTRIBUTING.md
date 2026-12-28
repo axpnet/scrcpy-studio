@@ -26,8 +26,8 @@ CI runs the same checks on Linux and Windows.
 
 ## Notes
 
-- Keep the UI strings in Italian for now; the English translation is on
-  the roadmap (see `ACCESSIBILITY.md`).
+- Add UI strings to every language bundle in `internal/i18n/i18n.go`.
+  The i18n tests fail on missing or orphan keys in any supported language.
 - Please do not commit the fetched binaries under
   `internal/bundle/third_party/scrcpy/<platform>/`: they are gitignored
   and fetched by the script/CI instead.

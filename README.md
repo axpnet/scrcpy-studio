@@ -19,7 +19,7 @@
 </p>
 
 > [!NOTE]
-> **Status:** active early development. Release builds bundle official `scrcpy` and `adb` binaries out of the box, with a clean card-based desktop UI (currently localized in Italian) and a zero-dependency headless MCP server for AI agents.
+> **Status:** active early development. Release builds bundle official `scrcpy` and `adb` binaries out of the box, with a clean card-based desktop UI (localized in seven languages) and a zero-dependency headless MCP server for AI agents.
 
 ---
 
@@ -43,7 +43,7 @@
 # Full interactive control
 scrcpy-studio mcp
 
-# Read-only inspection mode (blocks tap, swipe, type, key, open_app, open_settings)
+# Read-only inspection mode (blocks tap, tap_text, swipe, type_text, press_key, open_app, open_settings)
 scrcpy-studio mcp --read-only
 
 # Target a specific device serial or custom adb binary
