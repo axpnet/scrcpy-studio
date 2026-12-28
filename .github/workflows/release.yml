@@ -110,8 +110,15 @@ jobs:
         with:
           pattern: release-*
           merge-multiple: true
+      - name: Fetch third-party source archives
+        run: bash scripts/fetch-third-party-sources.sh .
+      - name: Verify third-party source archives
+        run: |
+          for name in scrcpy-5.1.tar.gz ffmpeg-9.1.tar.xz libusb-1.0.30.tar.gz; do
+            test -s "$name" || { echo "missing $name" >&2; exit 1; }
+          done
       - name: Generate checksums
-        run: sha256sum scrcpy-studio-* > SHA256SUMS.txt
+        run: sha256sum scrcpy-studio-* scrcpy-5.1.tar.gz ffmpeg-9.1.tar.xz libusb-1.0.30.tar.gz > SHA256SUMS.txt
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -120,4 +127,4 @@ jobs:
           gh release create "$TAG" \
             --title "scrcpy-studio $TAG" \
             --generate-notes \
-            scrcpy-studio-* SHA256SUMS.txt
+            scrcpy-studio-* scrcpy-5.1.tar.gz ffmpeg-9.1.tar.xz libusb-1.0.30.tar.gz SHA256SUMS.txt
