@@ -76,7 +76,7 @@ type CameraOptions struct {
 var captureTimeout = 30 * time.Second
 
 var (
-	cameraRe     = regexp.MustCompile(`--camera-id=(\d+)\s+\(([^,]+),\s*(\d+)x(\d+),\s*fps=\{([^}]*)\}`)
+	cameraRe     = regexp.MustCompile(`--camera-id=(\d+)\s+\(([^,]+),\s*(\d+)x(\d+)(?:,\s*fps=\{([^}]*)\})?`)
 	sizeHeaderRe = regexp.MustCompile(`--camera-id=(\d+)`)
 	sizeRe       = regexp.MustCompile(`^\s*-\s*(\d+)x(\d+)(?:\s*\(fps=\{([^}]*)\}\))?`)
 	cameraSizeRe = regexp.MustCompile(`^\d+x\d+$`)
@@ -108,17 +108,34 @@ func RecordFormatForPath(path string) string {
 	return ""
 }
 
-func runCapture(name string, args ...string) (string, string, error) {
+// Target snapshots the tools and device for a whole operation.
+type Target struct {
+	Path, ADBPath, Serial string
+}
+
+func (t Target) command(ctx context.Context, args ...string) *exec.Cmd {
+	if t.Serial != "" {
+		args = append([]string{"-s", t.Serial}, args...)
+	}
+	cmd := exec.CommandContext(ctx, t.Path, args...)
+	if t.ADBPath != "" {
+		cmd.Env = append(cmd.Environ(), "ADB="+t.ADBPath)
+	}
+	return cmd
+}
+
+func (t Target) runCapture(args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), captureTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := t.command(ctx, args...)
+	cmd.WaitDelay = time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
 		return stdout.String(), stderr.String(),
-			fmt.Errorf("%s timed out after %s", name, captureTimeout)
+			fmt.Errorf("%s timed out after %s", t.Path, captureTimeout)
 	}
 	return stdout.String(), stderr.String(), err
 }
@@ -189,22 +206,24 @@ func ParseCameraSizes(text string) map[int]CameraSizes {
 	return result
 }
 
-func ListCameras(scrcpy string) ([]Camera, error) {
-	stdout, stderr, err := runCapture(scrcpy, "--video-source=camera", "--list-cameras")
-	found := ParseCameras(stdout + stderr)
-	if err != nil && len(found) == 0 {
-		return nil, fmt.Errorf("scrcpy --list-cameras failed: %w", err)
+// DetectCameras gets both lists from the same device snapshot. If the
+// size listing omits camera details, query them separately.
+func (t Target) DetectCameras() ([]Camera, map[int]CameraSizes, error) {
+	stdout, stderr, err := t.runCapture("--video-source=camera", "--list-camera-sizes")
+	output := stdout + "\n" + stderr
+	sizes := ParseCameraSizes(output)
+	if cams := ParseCameras(output); len(cams) > 0 {
+		return cams, sizes, nil
 	}
-	return found, nil
-}
-
-func ListCameraSizes(scrcpy string) (map[int]CameraSizes, error) {
-	stdout, stderr, err := runCapture(scrcpy, "--video-source=camera", "--list-camera-sizes")
-	found := ParseCameraSizes(stdout + stderr)
-	if err != nil && len(found) == 0 {
-		return nil, fmt.Errorf("scrcpy --list-camera-sizes failed: %w", err)
+	if err != nil {
+		return nil, nil, fmt.Errorf("scrcpy --list-camera-sizes failed: %w: %s", err, strings.TrimSpace(stderr))
 	}
-	return found, nil
+	stdout, stderr, err = t.runCapture("--video-source=camera", "--list-cameras")
+	cams := ParseCameras(stdout + "\n" + stderr)
+	if err != nil && len(cams) == 0 {
+		return nil, nil, fmt.Errorf("scrcpy --list-cameras failed: %w: %s", err, strings.TrimSpace(stderr))
+	}
+	return cams, sizes, nil
 }
 
 func flagArgs(flag string, value string) []string {
@@ -248,6 +267,9 @@ func validateRecord(recordPath, format string) error {
 }
 
 func DisplayArgs(o DisplayOptions) ([]string, error) {
+	if o.NoControl && (o.TurnScreenOff || o.StayAwake) {
+		return nil, fmt.Errorf("--turn-screen-off and --stay-awake require device control")
+	}
 	if err := validateBitRate(o.VideoBitRate); err != nil {
 		return nil, err
 	}
@@ -288,8 +310,14 @@ func CameraArgs(o CameraOptions) ([]string, error) {
 	if err := validateBitRate(o.VideoBitRate); err != nil {
 		return nil, err
 	}
-	if o.FPS < 0 {
-		return nil, fmt.Errorf("invalid camera fps %d (expected a positive integer or 0)", o.FPS)
+	if o.CameraID >= 0 && o.Facing != "" {
+		return nil, fmt.Errorf("cannot specify both --camera-id and --camera-facing")
+	}
+	if o.HighSpeed && o.FPS == 0 {
+		return nil, fmt.Errorf("--camera-high-speed requires --camera-fps")
+	}
+	if o.FPS < 0 || o.FPS > 65535 {
+		return nil, fmt.Errorf("invalid camera fps %d (expected 0 to 65535)", o.FPS)
 	}
 	if err := validateRecord(o.Record, o.RecordFormat); err != nil {
 		return nil, err
@@ -332,8 +360,8 @@ type Session struct {
 // from both stdout and stderr are delivered to it from background
 // goroutines; callers must not assume any particular goroutine. If
 // onOutput is nil the child output is discarded.
-func Start(name string, args []string, onOutput func(line string)) (*Session, error) {
-	cmd := exec.Command(name, args...)
+func (t Target) Start(args []string, onOutput func(line string)) (*Session, error) {
+	cmd := t.command(context.Background(), args...)
 	s := &Session{cmd: cmd}
 	if onOutput == nil {
 		if err := cmd.Start(); err != nil {

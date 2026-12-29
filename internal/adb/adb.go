@@ -10,6 +10,7 @@ package adb
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -108,6 +109,7 @@ func (c *Client) runCmd(cmd *exec.Cmd, args []string) ([]byte, error) {
 	if c.ADBPath == "" {
 		return nil, errors.New("adb: ADBPath is empty")
 	}
+	cmd.WaitDelay = time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -152,7 +154,7 @@ func (c *Client) UITree(ctx context.Context) ([]UIElement, error) {
 			return elems, nil
 		}
 	}
-	const tmpPath = "/data/local/tmp/scrcpy-studio-ui.xml"
+	tmpPath := "/data/local/tmp/scrcpy-studio-ui-" + rand.Text() + ".xml"
 	if _, derr := c.run(ctx, "shell", "uiautomator", "dump", tmpPath); derr != nil {
 		if err != nil {
 			return nil, err
@@ -160,7 +162,9 @@ func (c *Client) UITree(ctx context.Context) ([]UIElement, error) {
 		return nil, derr
 	}
 	defer func() {
-		_, _ = c.run(context.Background(), "shell", "rm", "-f", tmpPath)
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = c.run(cleanup, "shell", "rm", "-f", tmpPath)
 	}()
 	xmlData, rerr := c.run(ctx, "exec-out", "cat", tmpPath)
 	if rerr != nil {
@@ -323,7 +327,8 @@ func (c *Client) Connect(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(strings.ToLower(string(out)), "connected to") {
+	msg := strings.ToLower(strings.TrimSpace(string(out)))
+	if !strings.HasPrefix(msg, "connected to ") && !strings.HasPrefix(msg, "already connected to ") {
 		return fmt.Errorf("adb: connect %s failed: %s", norm, strings.TrimSpace(string(out)))
 	}
 	return nil

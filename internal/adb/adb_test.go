@@ -352,7 +352,9 @@ func fakeADBOutput(line string) string {
 			return "this is not a png"
 		}
 		return "\x89PNG\r\n\x1a\nFAKEPNGDATA"
-	case strings.Contains(line, "uiautomator dump /dev/tty"):
+	case enabled("FAKE_ADB_FILE_DUMP") && strings.Contains(line, "uiautomator dump /dev/tty"):
+		return "no tty"
+	case strings.Contains(line, "uiautomator dump /dev/tty"), strings.Contains(line, "exec-out cat /data/local/tmp/"):
 		return `UI hier dumped to: /dev/tty
 <?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
 <hierarchy rotation="0"><node index="0" text="OK" resource-id="com.example:id/ok" class="android.widget.Button" package="com.example" clickable="true" enabled="true" bounds="[10,20][110,220]"><node text="Cancel" class="android.widget.Button" package="com.example" clickable="false" enabled="true" bounds="[0,0][50,60]"/></node></hierarchy>
@@ -378,6 +380,8 @@ trailing garbage
 		return "disconnected everything\n"
 	case strings.Contains(line, "connect "):
 		switch {
+		case enabled("FAKE_ADB_NOT_CONNECTED"):
+			return "not connected to 192.168.1.42:5555"
 		case enabled("FAKE_ADB_CONNECT_FAIL"):
 			return "cannot connect to 192.168.1.42:5555: Connection refused\n"
 		case enabled("FAKE_ADB_ALREADY"):
@@ -918,5 +922,33 @@ func TestClientEnableWirelessConnectFails(t *testing.T) {
 	c, _ := newFakeClient(t, "")
 	if _, err := c.EnableWireless(context.Background(), 5555); err == nil {
 		t.Fatal("EnableWireless() with failing connect expected error, got nil")
+	}
+}
+
+func TestUITreeIsolatedFallback(t *testing.T) {
+	t.Setenv("FAKE_ADB_FILE_DUMP", "1")
+	c, log := newFakeClient(t, "")
+	for range 2 {
+		if _, err := c.UITree(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := strings.Split(readLog(t, log), "\n")
+	if len(lines) != 8 || lines[1] == lines[5] {
+		t.Fatalf("expected separate dump files: %v", lines)
+	}
+	for _, i := range []int{1, 5} {
+		path := strings.TrimPrefix(lines[i], "shell uiautomator dump ")
+		if lines[i+1] != "exec-out cat "+path || lines[i+2] != "shell rm -f "+path {
+			t.Fatalf("wrong file cleanup: %v", lines)
+		}
+	}
+}
+
+func TestConnectRejectsNegativeResponse(t *testing.T) {
+	t.Setenv("FAKE_ADB_NOT_CONNECTED", "1")
+	c, _ := newFakeClient(t, "")
+	if err := c.Connect(t.Context(), "192.168.1.42"); err == nil {
+		t.Fatal("not connected reported as success")
 	}
 }

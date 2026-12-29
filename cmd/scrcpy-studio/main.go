@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"image/color"
 	"os"
+	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -29,6 +31,19 @@ import (
 )
 
 var version = "dev"
+
+func resolveTools(cfg config.Config) *bundle.Toolchain {
+	tc, err := bundle.Resolve(cfg.ScrcpyPath, cfg.ADBPath)
+	if err == nil {
+		return tc
+	}
+	// Wireless operations can still work without scrcpy.
+	path := cfg.ADBPath
+	if path == "" {
+		path, _ = exec.LookPath("adb")
+	}
+	return &bundle.Toolchain{ADBPath: path}
+}
 
 // appState is mutated only on the Fyne UI thread (background goroutines
 // funnel updates through post).
@@ -56,6 +71,20 @@ type appState struct {
 	// refreshStatus rewrites the toolchain status label; assigned in
 	// main once the label exists. May be treated as optional by helpers.
 	refreshStatus func()
+	resetCameras  func()
+	clearDevices  func()
+	refreshAbout  func()
+}
+
+func (s *appState) target() scrcpy.Target {
+	return scrcpy.Target{Path: s.scrcpyPath, ADBPath: s.adbPath, Serial: s.activeSerial}
+}
+
+func (s *appState) setDevice(serial, usb string) {
+	if serial != s.activeSerial && s.resetCameras != nil {
+		s.resetCameras()
+	}
+	s.activeSerial, s.usbSerial = serial, usb
 }
 
 // post runs fn on the Fyne UI thread, unless the window has been closed.
@@ -89,6 +118,12 @@ func main() {
 
 	state := &appState{}
 	applyToolchain := func(tc *bundle.Toolchain) {
+		if state.adbPath != tc.ADBPath && state.clearDevices != nil {
+			state.clearDevices()
+		}
+		if state.scrcpyPath != tc.ScrcpyPath && state.resetCameras != nil {
+			state.resetCameras()
+		}
 		state.scrcpyPath = tc.ScrcpyPath
 		state.adbPath = tc.ADBPath
 		state.source = tc.Source
@@ -99,9 +134,7 @@ func main() {
 	startCfg := config.Load()
 	applyTheme(a, startCfg.Theme)
 	tr := i18n.New(startCfg.Language)
-	if tc, err := bundle.Resolve(startCfg.ScrcpyPath, startCfg.ADBPath); err == nil {
-		applyToolchain(tc)
-	}
+	applyToolchain(resolveTools(startCfg))
 
 	status := widget.NewLabel("")
 	status.Truncation = fyne.TextTruncateEllipsis
@@ -122,11 +155,7 @@ func main() {
 	logEntry.Disable()
 	logf := func(format string, args ...any) {
 		line := fmt.Sprintf(format, args...)
-		if logEntry.Text == "" {
-			logEntry.SetText(line)
-		} else {
-			logEntry.SetText(logEntry.Text + "\n" + line)
-		}
+		logEntry.SetText(appendLog(logEntry.Text, line))
 	}
 
 	var pairs []*buttonPair
@@ -212,7 +241,7 @@ func main() {
 			}
 		}
 		if len(online) == 0 {
-			state.activeSerial = ""
+			state.setDevice("", "")
 			devLED.FillColor = ledNone
 			devLED.Refresh()
 			devLabel.SetText(tr.T("label.no_device"))
@@ -226,21 +255,21 @@ func main() {
 				break
 			}
 		}
-		state.activeSerial = chosen.Serial
+		var usbSerial string
 
 		hasUSB, hasWiFi := false, false
-		state.usbSerial = ""
 		for _, d := range online {
-			if strings.Contains(d.Serial, ":") {
+			if wirelessSerial(d.Serial) {
 				hasWiFi = true
 			} else {
 				hasUSB = true
-				if state.usbSerial == "" {
-					state.usbSerial = d.Serial
+				if usbSerial == "" && !strings.HasPrefix(d.Serial, "emulator-") {
+					usbSerial = d.Serial
 				}
 			}
 		}
-		if strings.Contains(chosen.Serial, ":") {
+		state.setDevice(chosen.Serial, usbSerial)
+		if wirelessSerial(chosen.Serial) {
 			devLED.FillColor = ledWiFi
 		} else {
 			devLED.FillColor = ledUSB
@@ -252,7 +281,7 @@ func main() {
 			name = chosen.Serial
 		}
 		transport := "USB"
-		if strings.Contains(chosen.Serial, ":") {
+		if wirelessSerial(chosen.Serial) {
 			transport = "Wi-Fi"
 		}
 		if len(online) == 1 {
@@ -268,35 +297,43 @@ func main() {
 		}
 	}
 
-	pollStop := make(chan struct{})
-	go func() {
-		pollOnce := func() {
-			if state.closed.Load() {
-				return
-			}
-			adbPath := state.adbPath
-			if adbPath == "" {
-				return
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			devs, err := (&adb.Client{ADBPath: adbPath}).Devices(ctx)
-			cancel()
-			if err != nil {
-				return
-			}
+	state.clearDevices = func() { updateDevices(nil) }
+
+	// Only the UI thread reads the current toolchain and tracks in-flight polls.
+	pollCtx, stopPolling := context.WithCancel(context.Background())
+	polling := false
+	pollOnce := func() {
+		if polling || state.adbPath == "" {
+			return
+		}
+		polling = true
+		path := state.adbPath
+		go func() {
+			ctx, cancel := context.WithTimeout(pollCtx, 2*time.Second)
+			defer cancel()
+			devs, err := (&adb.Client{ADBPath: path}).Devices(ctx)
 			state.post(func() {
+				polling = false
+				if path != state.adbPath {
+					return
+				}
+				if err != nil {
+					devs = nil
+				}
 				updateDevices(devs)
 			})
-		}
-		pollOnce()
+		}()
+	}
+	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
+		state.post(pollOnce)
 		for {
 			select {
-			case <-pollStop:
+			case <-pollCtx.Done():
 				return
 			case <-ticker.C:
-				pollOnce()
+				state.post(pollOnce)
 			}
 		}
 	}()
@@ -312,7 +349,7 @@ func main() {
 	w.SetContent(content)
 	w.SetOnClosed(func() {
 		state.closed.Store(true)
-		close(pollStop)
+		stopPolling()
 		state.session.Stop()
 	})
 	w.ShowAndRun()
@@ -337,6 +374,26 @@ func actionBar(launchBtn, stopBtn *widget.Button) fyne.CanvasObject {
 	)
 }
 
+// Bound the text Fyne has to lay out during long sessions.
+func appendLog(previous, line string) string {
+	const limit = 64 * 1024
+	if previous != "" {
+		line = previous + "\n" + line
+	}
+	if len(line) <= limit {
+		return line
+	}
+	tail := line[len(line)-limit:]
+	if _, rest, ok := strings.Cut(tail, "\n"); ok {
+		return rest
+	}
+	return strings.ToValidUTF8(tail, "")
+}
+
+func wirelessSerial(serial string) bool {
+	return strings.Contains(serial, ":") || strings.Contains(serial, "._adb-tls-connect._tcp")
+}
+
 func dash(s string) string {
 	if s == "" {
 		return "-"
@@ -353,7 +410,16 @@ func buildDisplayTab(state *appState, tr *i18n.Bundle, logf func(string, ...any)
 	fullscreen := widget.NewCheck(tr.T("opt.fullscreen"), nil)
 	turnOff := widget.NewCheck(tr.T("opt.turn_off_screen"), nil)
 	awake := widget.NewCheck(tr.T("opt.stay_awake"), nil)
-	noControl := widget.NewCheck(tr.T("opt.no_control"), nil)
+	noControl := widget.NewCheck(tr.T("opt.no_control"), func(disabled bool) {
+		for _, option := range []*widget.Check{turnOff, awake} {
+			if disabled {
+				option.SetChecked(false)
+				option.Disable()
+			} else {
+				option.Enable()
+			}
+		}
+	})
 	bitrate := widget.NewEntry()
 	bitrate.SetText("8M")
 	maxFPS := widget.NewEntry()
@@ -366,20 +432,24 @@ func buildDisplayTab(state *appState, tr *i18n.Bundle, logf func(string, ...any)
 	var launchBtn, stopBtn *widget.Button
 	launchBtn = widget.NewButtonWithIcon(tr.T("btn.start"), theme.MediaPlayIcon(), func() {
 		recordPath := strings.TrimSpace(record.Text)
+		fps, err := strconv.Atoi(strings.TrimSpace(maxFPS.Text))
+		if err != nil && strings.TrimSpace(maxFPS.Text) != "" {
+			status.SetText(tr.T("field.max_fps") + ": " + err.Error())
+			return
+		}
 		args, err := scrcpy.DisplayArgs(scrcpy.DisplayOptions{
 			Fullscreen:    fullscreen.Checked,
 			TurnScreenOff: turnOff.Checked,
 			StayAwake:     awake.Checked,
 			NoControl:     noControl.Checked,
 			VideoBitRate:  strings.TrimSpace(bitrate.Text),
-			MaxFPS:        intOrZero(maxFPS.Text),
+			MaxFPS:        fps,
 			MaxSize:       strings.TrimSpace(maxSize.Text),
 			Record:        recordPath,
 			RecordFormat:  scrcpy.RecordFormatForPath(recordPath),
 		})
 		if err != nil {
-			// Keep the status label showing the toolchain; the log
-			// carries the actual validation error.
+			status.SetText(err.Error())
 			logf("invalid display args: %v", err)
 			return
 		}
@@ -431,6 +501,17 @@ func buildCameraTab(state *appState, tr *i18n.Bundle, logf func(string, ...any),
 	var camItems []string
 	var sizes map[int]scrcpy.CameraSizes
 	var currentSizes []scrcpy.CameraSize
+	var cameraFPS []int
+	state.resetCameras = func() {
+		cams, camItems, sizes, currentSizes, cameraFPS = nil, nil, nil, nil, nil
+		for _, sel := range []*widget.Select{camSelect, sizeSelect, fpsSelect} {
+			sel.SetOptions(nil)
+			sel.ClearSelected()
+		}
+		highSpeed.SetChecked(false)
+		highSpeed.Disable()
+	}
+	highSpeed.Disable()
 
 	populateFPS := func(sizeLabel string) {
 		fpsSet := map[int]bool{}
@@ -441,8 +522,8 @@ func buildCameraTab(state *appState, tr *i18n.Bundle, logf func(string, ...any),
 				}
 			}
 		}
-		if len(fpsSet) == 0 {
-			for _, f := range []int{30, 60, 24, 25, 15, 10} {
+		if len(fpsSet) == 0 && !highSpeed.Checked {
+			for _, f := range cameraFPS {
 				fpsSet[f] = true
 			}
 		}
@@ -450,18 +531,14 @@ func buildCameraTab(state *appState, tr *i18n.Bundle, logf func(string, ...any),
 		for f := range fpsSet {
 			fpsList = append(fpsList, f)
 		}
-		for i := 0; i < len(fpsList); i++ {
-			for j := i + 1; j < len(fpsList); j++ {
-				if fpsList[j] > fpsList[i] {
-					fpsList[i], fpsList[j] = fpsList[j], fpsList[i]
-				}
-			}
-		}
+		slices.Sort(fpsList)
+		slices.Reverse(fpsList)
 		fpsItems := make([]string, 0, len(fpsList))
 		for _, f := range fpsList {
 			fpsItems = append(fpsItems, strconv.Itoa(f))
 		}
-		fpsSelect.Options = fpsItems
+		fpsSelect.SetOptions(fpsItems)
+		fpsSelect.ClearSelected()
 		if len(fpsItems) > 0 {
 			fpsSelect.SetSelected(fpsItems[0])
 		}
@@ -473,27 +550,29 @@ func buildCameraTab(state *appState, tr *i18n.Bundle, logf func(string, ...any),
 		if highSpeed.Checked {
 			list = cs.HighSpeed
 		}
-		if len(list) == 0 {
-			list = cs.Normal
-		}
 		currentSizes = append([]scrcpy.CameraSize(nil), list...)
 		items := make([]string, 0, len(list))
 		for _, s := range list {
 			items = append(items, s.Label())
 		}
-		sizeSelect.Options = items
+		sizeSelect.SetOptions(items)
 		if len(items) > 0 {
 			sizeSelect.SetSelected(items[0])
-			populateFPS(items[0])
 		} else {
-			sizeSelect.SetSelected("")
-			fpsSelect.Options = nil
+			sizeSelect.ClearSelected()
 		}
 	}
 
 	camSelect.OnChanged = func(s string) {
 		for i, item := range camItems {
 			if item == s && i < len(cams) {
+				cameraFPS = cams[i].FPS
+				if len(sizes[cams[i].ID].HighSpeed) == 0 {
+					highSpeed.SetChecked(false)
+					highSpeed.Disable()
+				} else {
+					highSpeed.Enable()
+				}
 				populateSizes(cams[i].ID)
 				return
 			}
@@ -511,8 +590,8 @@ func buildCameraTab(state *appState, tr *i18n.Bundle, logf func(string, ...any),
 
 	var detectBtn *widget.Button
 	detectBtn = widget.NewButtonWithIcon(tr.T("btn.detect"), theme.ViewRefreshIcon(), func() {
-		path := state.scrcpyPath
-		if path == "" {
+		target := state.target()
+		if target.Path == "" {
 			status.SetText(tr.T("status.scrcpy_not_found"))
 			return
 		}
@@ -521,19 +600,18 @@ func buildCameraTab(state *appState, tr *i18n.Bundle, logf func(string, ...any),
 		// Detection can take seconds (adb round-trips); keep it off the
 		// UI thread and funnel results back with fyne.Do.
 		go func() {
-			found, err := scrcpy.ListCameras(path)
-			foundSizes := map[int]scrcpy.CameraSizes{}
-			if err == nil && len(found) > 0 {
-				if s, serr := scrcpy.ListCameraSizes(path); serr == nil {
-					foundSizes = s
-				}
-			}
+			found, foundSizes, err := target.DetectCameras()
 			state.post(func() {
 				detectBtn.Enable()
 				if state.refreshStatus != nil {
 					state.refreshStatus()
 				}
+				if target != state.target() {
+					return
+				}
+				state.resetCameras()
 				if err != nil {
+					status.SetText(err.Error())
 					logf("camera detect failed: %v", err)
 					return
 				}
@@ -543,11 +621,10 @@ func buildCameraTab(state *appState, tr *i18n.Bundle, logf func(string, ...any),
 				for _, c := range found {
 					camItems = append(camItems, fmt.Sprintf("id=%d %s %dx%d", c.ID, c.Facing, c.Width, c.Height))
 				}
-				camSelect.Options = camItems
+				camSelect.SetOptions(camItems)
 				logf("cameras: %v", found)
 				if len(camItems) > 0 {
 					camSelect.SetSelected(camItems[0])
-					populateSizes(found[0].ID)
 				}
 			})
 		}()
@@ -573,6 +650,7 @@ func buildCameraTab(state *appState, tr *i18n.Bundle, logf func(string, ...any),
 			RecordFormat: scrcpy.RecordFormatForPath(recordPath),
 		})
 		if err != nil {
+			status.SetText(err.Error())
 			logf("invalid camera args: %v", err)
 			return
 		}
@@ -689,21 +767,27 @@ func buildSettingsTab(a fyne.App, state *appState, tr *i18n.Bundle, applyToolcha
 			Language:   config.NormalizeLanguage(selectedLang),
 			Theme:      config.NormalizeTheme(selectedTheme),
 		}
+		for _, path := range []string{newCfg.ScrcpyPath, newCfg.ADBPath} {
+			if path == "" {
+				continue
+			}
+			if _, err := exec.LookPath(path); err != nil {
+				logf("invalid path: %v", err)
+				saved.SetText(tr.T("settings.save_failed") + ": " + err.Error())
+				return
+			}
+		}
 		if err := config.Save(newCfg); err != nil {
 			saved.SetText(tr.T("settings.save_failed") + ": " + err.Error())
 			logf("config save failed: %v", err)
 			return
 		}
 		applyTheme(a, newCfg.Theme)
-		if tc, err := bundle.Resolve(newCfg.ScrcpyPath, newCfg.ADBPath); err == nil {
-			applyToolchain(tc)
-		} else {
-			state.scrcpyPath = ""
-			state.adbPath = ""
-			state.source = ""
-			logf("resolve failed: %v", err)
-		}
+		applyToolchain(resolveTools(newCfg))
 		refreshStatus()
+		if state.refreshAbout != nil {
+			state.refreshAbout()
+		}
 		saved.SetText(tr.T("settings.saved"))
 	})
 	saveBtn.Importance = widget.HighImportance
@@ -719,7 +803,8 @@ func buildSettingsTab(a fyne.App, state *appState, tr *i18n.Bundle, applyToolcha
 		),
 	)
 
-	saveRow := container.NewHBox(saveBtn, saved, layout.NewSpacer())
+	saved.Wrapping = fyne.TextWrapWord
+	saveRow := container.NewBorder(nil, nil, saveBtn, nil, saved)
 	return paddedTab(appearanceCard, pathsCard, saveRow)
 }
 
@@ -743,14 +828,12 @@ func startProcess(state *appState, tr *i18n.Bundle, args []string, label string,
 		logf("%s", tr.T("status.session_active"))
 		return
 	}
-	if state.activeSerial != "" {
-		args = append([]string{"-s", state.activeSerial}, args...)
-	}
 	onOutput := func(line string) {
 		state.post(func() { logf("%s", line) })
 	}
-	session, err := scrcpy.Start(state.scrcpyPath, args, onOutput)
+	session, err := state.target().Start(args, onOutput)
 	if err != nil {
+		status.SetText(err.Error())
 		logf("start failed: %v", err)
 		return
 	}
@@ -760,6 +843,9 @@ func startProcess(state *appState, tr *i18n.Bundle, args []string, label string,
 	setRunning(true)
 	if state.refreshStatus != nil {
 		state.refreshStatus()
+	}
+	if state.activeSerial != "" {
+		args = append([]string{"-s", state.activeSerial}, args...)
 	}
 	logf("$ scrcpy %s", strings.Join(args, " "))
 	go func() {

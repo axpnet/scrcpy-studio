@@ -591,3 +591,21 @@ func TestUnknownTool(t *testing.T) {
 		t.Fatalf("unexpected message: %q", msg)
 	}
 }
+
+type deadlineController struct {
+	*mockController
+	bounded bool
+}
+
+func (c *deadlineController) Devices(ctx context.Context) ([]Device, error) {
+	_, c.bounded = ctx.Deadline()
+	return nil, nil
+}
+
+func TestToolCallHasDeadline(t *testing.T) {
+	c := &deadlineController{mockController: newMockController()}
+	NewServer(c, Options{}).callTool(context.Background(), json.RawMessage(`{"name":"list_devices"}`))
+	if !c.bounded {
+		t.Fatal("ADB call has no deadline")
+	}
+}

@@ -28,8 +28,8 @@
 | Area | Capabilities |
 | :--- | :--- |
 | **Display Mirroring** | Fullscreen, turn screen off, stay awake, read-only mode, custom bitrate / max FPS / max size, MP4/MKV recording. |
-| **Camera Source** | Live camera discovery (`scrcpy --list-cameras`), resolution &amp; FPS picker, high-speed mode, torch toggle, recording (Android 12+). |
-| **Bundled Runtime** | Official `scrcpy`, `adb`, `scrcpy-server` (and Windows DLLs) embedded at build time and extracted on first run; overridable via `PATH` or Settings. |
+| **Camera Source** | Live camera discovery (`scrcpy --list-camera-sizes`), resolution &amp; FPS picker, high-speed mode, torch toggle, recording (Android 12+). |
+| **Bundled Runtime** | Official `scrcpy`, `adb`, `scrcpy-server` (and Windows DLLs) embedded at build time and extracted on first run; Settings override the bundle, with `PATH` as a fallback. |
 | **Clean Desktop UI** | Native Go + Fyne layout with grouped cards, multi-column forms, status bar, and a collapsible monospace log drawer (closed by default). |
 | **AI Agent Control (MCP)** | Built-in headless `scrcpy-studio mcp` server (JSON-RPC 2.0 over `stdio`) exposing 12 Android inspection and control tools with `--read-only` safety mode. |
 
@@ -97,7 +97,7 @@ For read-only inspection only, change `"args"` to `["mcp", "--read-only"]`.
 
 ## Install
 
-The first public release is being prepared. Until it is published, build from source as described below. Releases will appear on the [Releases page](https://github.com/axpnet/scrcpy-studio/releases), with SHA256 checksums next to each artifact.
+Download a Linux AppImage or tarball, or a Windows MSI or ZIP, from the [Releases page](https://github.com/axpnet/scrcpy-studio/releases). Verify your download against `SHA256SUMS.txt` from the same release. You can also build from source as described below.
 
 ### Requirements
 

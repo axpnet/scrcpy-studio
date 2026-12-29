@@ -196,7 +196,7 @@ func TestSessionForwardsOutputAndWait(t *testing.T) {
 	t.Setenv("GO_WANT_HELPER_WORKER", "1")
 	var mu sync.Mutex
 	var lines []string
-	s, err := Start(os.Args[0], []string{"-test.run=TestHelperProcess", "--"}, func(line string) {
+	s, err := Target{Path: os.Args[0]}.Start([]string{"-test.run=TestHelperProcess", "--"}, func(line string) {
 		mu.Lock()
 		lines = append(lines, line)
 		mu.Unlock()
@@ -223,7 +223,7 @@ func TestSessionForwardsOutputRepeatedly(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		var mu sync.Mutex
 		var lines []string
-		s, err := Start(os.Args[0], []string{"-test.run=TestHelperProcess", "--"}, func(line string) {
+		s, err := Target{Path: os.Args[0]}.Start([]string{"-test.run=TestHelperProcess", "--"}, func(line string) {
 			mu.Lock()
 			lines = append(lines, line)
 			mu.Unlock()
@@ -257,7 +257,7 @@ func TestSessionDrainsLargeOutputWhileConsumerIsBusy(t *testing.T) {
 	var firstOnce sync.Once
 	var mu sync.Mutex
 	var lines []string
-	s, err := Start(os.Args[0], []string{"-test.run=TestHelperProcess", "--"}, func(line string) {
+	s, err := Target{Path: os.Args[0]}.Start([]string{"-test.run=TestHelperProcess", "--"}, func(line string) {
 		mu.Lock()
 		lines = append(lines, line)
 		mu.Unlock()
@@ -332,7 +332,7 @@ func TestSessionWaitBoundedWhenDescendantHoldsPipes(t *testing.T) {
 	t.Setenv("GO_WANT_DESCENDANT_PIDFILE", pidfile)
 	lineSeen := make(chan struct{})
 	var once sync.Once
-	s, err := Start(os.Args[0], []string{"-test.run=TestHelperProcess", "--"}, func(line string) {
+	s, err := Target{Path: os.Args[0]}.Start([]string{"-test.run=TestHelperProcess", "--"}, func(line string) {
 		if line == "parent-line" {
 			once.Do(func() { close(lineSeen) })
 		}
@@ -375,5 +375,43 @@ func TestSessionWaitBoundedWhenDescendantHoldsPipes(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Wait blocked while a descendant held the pipes open")
+	}
+}
+
+func TestTargetCommand(t *testing.T) {
+	t.Setenv("ADB", "old-adb")
+	target := Target{Path: os.Args[0], Serial: "phone:5555", ADBPath: "custom adb"}
+	cmd := target.command(t.Context(), "--list-camera-sizes")
+	if got := strings.Join(cmd.Args[1:], " "); got != "-s phone:5555 --list-camera-sizes" {
+		t.Fatalf("wrong arguments %q", got)
+	}
+	var adb []string
+	for _, env := range cmd.Environ() {
+		if strings.HasPrefix(env, "ADB=") {
+			adb = append(adb, env)
+		}
+	}
+	if len(adb) != 1 || adb[0] != "ADB=custom adb" || os.Getenv("ADB") != "old-adb" {
+		t.Fatalf("unexpected adb environment %v", adb)
+	}
+}
+
+func TestCameraWithoutReportedRates(t *testing.T) {
+	cams := ParseCameras("--camera-id=2 (front, 1280x720, zoom-range=[1, 4])")
+	if len(cams) != 1 || cams[0].ID != 2 || len(cams[0].FPS) != 0 {
+		t.Fatalf("got %+v", cams)
+	}
+}
+
+func TestIncompatibleOptions(t *testing.T) {
+	for _, o := range []DisplayOptions{{NoControl: true, StayAwake: true}, {NoControl: true, TurnScreenOff: true}} {
+		if _, err := DisplayArgs(o); err == nil {
+			t.Errorf("accepted %+v", o)
+		}
+	}
+	for _, o := range []CameraOptions{{HighSpeed: true}, {Facing: "front", CameraID: 1}, {FPS: 65536}} {
+		if _, err := CameraArgs(o); err == nil {
+			t.Errorf("accepted %+v", o)
+		}
 	}
 }

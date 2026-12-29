@@ -157,3 +157,46 @@ func TestResolveRejectsMissingCustomPath(t *testing.T) {
 		t.Fatal("Resolve with a missing custom path = nil error, want error")
 	}
 }
+
+func TestResolveADBOverride(t *testing.T) {
+	isolateCacheDir(t)
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, name := range []string{"scrcpy", "adb", "other-adb"} {
+		if err := os.WriteFile(filepath.Join(dir, exeName(name)), []byte("test"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	override := filepath.Join(dir, exeName("other-adb"))
+	for _, path := range []string{"", "scrcpy"} {
+		tc, err := Resolve(path, override)
+		if err != nil || tc.ADBPath != override {
+			t.Fatalf("Resolve(%q) = %+v, %v", path, tc, err)
+		}
+	}
+}
+
+func TestBundleRestoresExecutableMode(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Unix permissions and isolated cache")
+	}
+	isolateCacheDir(t)
+	dir, err := bundledDir()
+	if err == errNotBundled {
+		t.Skip("no bundle")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "adb")
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bundledDir(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil || st.Mode()&0100 == 0 {
+		t.Fatalf("adb is not executable: %v", err)
+	}
+}

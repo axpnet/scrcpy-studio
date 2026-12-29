@@ -55,6 +55,7 @@ func buildWirelessCard(state *appState, tr *i18n.Bundle, newClient func() wirele
 	connected := false
 	applyState := func(busy bool) {
 		if busy {
+			addrEntry.Disable()
 			led.FillColor = ledBusy
 			led.Refresh()
 			switchBtn.Disable()
@@ -63,6 +64,7 @@ func buildWirelessCard(state *appState, tr *i18n.Bundle, newClient func() wirele
 			return
 		}
 		if connected {
+			addrEntry.Disable()
 			led.FillColor = ledConnected
 			led.Refresh()
 			switchBtn.SetText(tr.T("btn.connected_wifi"))
@@ -75,6 +77,7 @@ func buildWirelessCard(state *appState, tr *i18n.Bundle, newClient func() wirele
 			disconnectBtn.Enable()
 			disconnectBtn.Refresh()
 		} else {
+			addrEntry.Enable()
 			led.FillColor = ledIdle
 			led.Refresh()
 			switchBtn.SetText(tr.T("btn.switch_wifi"))
@@ -97,6 +100,10 @@ func buildWirelessCard(state *appState, tr *i18n.Bundle, newClient func() wirele
 		c := newClient()
 		if c == nil {
 			wifiStatus.SetText(tr.T("wireless.no_adb"))
+			return
+		}
+		if state.usbSerial == "" {
+			wifiStatus.SetText("USB: " + tr.T("label.no_device"))
 			return
 		}
 		applyState(true)

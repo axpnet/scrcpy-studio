@@ -19,9 +19,13 @@ import (
 const repoURLString = "https://github.com/axpnet/scrcpy-studio"
 
 func infoRow(label, value string) fyne.CanvasObject {
-	k := widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	v := widget.NewLabel(value)
 	v.Wrapping = fyne.TextWrapWord
+	return infoLabel(label, v)
+}
+
+func infoLabel(label string, v *widget.Label) fyne.CanvasObject {
+	k := widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	return container.NewBorder(nil, nil, k, nil, v)
 }
 
@@ -49,10 +53,17 @@ func buildAboutTab(state *appState, tr *i18n.Bundle) fyne.CanvasObject {
 		),
 	)
 
-	scrcpyInfo := dash(state.scrcpyPath)
-	if state.source != "" {
-		scrcpyInfo = fmt.Sprintf("%s [%s]", scrcpyInfo, state.source)
+	scrcpyInfo, adbInfo := widget.NewLabel(""), widget.NewLabel("")
+	scrcpyInfo.Wrapping, adbInfo.Wrapping = fyne.TextWrapWord, fyne.TextWrapWord
+	state.refreshAbout = func() {
+		path := dash(state.scrcpyPath)
+		if state.source != "" {
+			path = fmt.Sprintf("%s [%s]", path, state.source)
+		}
+		scrcpyInfo.SetText(path)
+		adbInfo.SetText(dash(state.adbPath))
 	}
+	state.refreshAbout()
 
 	techCard := widget.NewCard(
 		tr.T("card.tech_details"),
@@ -62,8 +73,8 @@ func buildAboutTab(state *appState, tr *i18n.Bundle) fyne.CanvasObject {
 			infoRow(tr.T("about.go_runtime")+":", runtime.Version()),
 			infoRow(tr.T("about.platform")+":", fmt.Sprintf("%s / %s", runtime.GOOS, runtime.GOARCH)),
 			infoRow(tr.T("about.ui_toolkit")+":", "Fyne v2"),
-			infoRow("scrcpy:", scrcpyInfo),
-			infoRow("adb:", dash(state.adbPath)),
+			infoLabel("scrcpy:", scrcpyInfo),
+			infoLabel("adb:", adbInfo),
 			infoRow(tr.T("about.mcp_server")+":", "scrcpy-studio mcp (JSON-RPC 2.0 stdio, 12 tools)"),
 		),
 	)

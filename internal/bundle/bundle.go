@@ -110,7 +110,17 @@ func verifyExtracted(root, dest string) bool {
 			ok = false
 			return nil
 		}
-		onDisk, err := os.ReadFile(filepath.Join(dest, filepath.FromSlash(rel)))
+		target := filepath.Join(dest, filepath.FromSlash(rel))
+		info, err := os.Lstat(target)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(data)) {
+			ok = false
+			return nil
+		}
+		if runtime.GOOS != "windows" && (rel == "scrcpy" || rel == "adb") && info.Mode()&0o100 == 0 {
+			ok = false
+			return nil
+		}
+		onDisk, err := os.ReadFile(target)
 		if err != nil || !bytes.Equal(data, onDisk) {
 			ok = false
 		}
@@ -133,7 +143,7 @@ func verifyExtracted(root, dest string) bool {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		if rel != ".complete" && !embedded[rel] {
+		if !d.Type().IsRegular() || (rel != ".complete" && !embedded[rel]) {
 			ok = false
 		}
 		return nil
@@ -168,7 +178,7 @@ func extract(root, dest string) error {
 			return err
 		}
 		perm := os.FileMode(0o644)
-		if runtime.GOOS != "windows" {
+		if runtime.GOOS != "windows" && (rel == "scrcpy" || rel == "adb") {
 			perm = 0o755
 		}
 		return os.WriteFile(target, data, perm)
@@ -191,13 +201,14 @@ func resolveADB(custom, dir string) string {
 
 func Resolve(customScrcpy, customADB string) (*Toolchain, error) {
 	if customScrcpy != "" {
-		if st, err := os.Stat(customScrcpy); err != nil || st.IsDir() {
-			return nil, fmt.Errorf("scrcpy non trovato: %s", customScrcpy)
+		path, err := exec.LookPath(customScrcpy)
+		if err != nil {
+			return nil, fmt.Errorf("scrcpy: %w", err)
 		}
-		dir := filepath.Dir(customScrcpy)
+		dir := filepath.Dir(path)
 		return &Toolchain{
 			Dir:        dir,
-			ScrcpyPath: customScrcpy,
+			ScrcpyPath: path,
 			ADBPath:    resolveADB(customADB, dir),
 			Source:     "config",
 		}, nil
@@ -206,12 +217,9 @@ func Resolve(customScrcpy, customADB string) (*Toolchain, error) {
 		tc := &Toolchain{
 			Dir:        dir,
 			ScrcpyPath: filepath.Join(dir, exeName("scrcpy")),
-			ADBPath:    filepath.Join(dir, exeName("adb")),
+			ADBPath:    resolveADB(customADB, dir),
 			Version:    manifestVersion(),
 			Source:     "bundled",
-		}
-		if _, err := os.Stat(tc.ADBPath); err != nil {
-			tc.ADBPath = resolveADB("", dir)
 		}
 		return tc, nil
 	}
@@ -220,7 +228,7 @@ func Resolve(customScrcpy, customADB string) (*Toolchain, error) {
 		return &Toolchain{
 			Dir:        dir,
 			ScrcpyPath: p,
-			ADBPath:    resolveADB("", dir),
+			ADBPath:    resolveADB(customADB, dir),
 			Source:     "system",
 		}, nil
 	}

@@ -17,6 +17,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 )
 
 // protocolVersion is the MCP protocol revision implemented by this server.
@@ -132,6 +133,8 @@ type rpcResponse struct {
 // without an id) produce no output. Serve returns nil on EOF and ctx.Err()
 // if the context is canceled.
 func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	lines := make(chan []byte)
 	readErr := make(chan error, 1)
 	go func() {
@@ -293,6 +296,9 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) any {
 	if err != nil {
 		return errorResult(fmt.Sprintf("invalid arguments for tool %q: %v", t.name, err))
 	}
+	// Requests are served serially. Bound a stalled ADB operation.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	return t.call(ctx, args)
 }
 

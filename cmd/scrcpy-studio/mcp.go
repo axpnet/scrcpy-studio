@@ -12,7 +12,6 @@ import (
 	"syscall"
 
 	"github.com/axpnet/scrcpy-studio/internal/adb"
-	"github.com/axpnet/scrcpy-studio/internal/bundle"
 	"github.com/axpnet/scrcpy-studio/internal/config"
 	"github.com/axpnet/scrcpy-studio/internal/mcp"
 )
@@ -107,11 +106,17 @@ func runMCP(args []string) int {
 		return 2
 	}
 
+	if fs.NArg() != 0 {
+		fmt.Fprintf(os.Stderr, "scrcpy-studio mcp: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
 	adbPath := *adbOverride
 	if adbPath == "" {
 		cfg := config.Load()
-		if tc, err := bundle.Resolve(cfg.ScrcpyPath, cfg.ADBPath); err == nil {
-			adbPath = tc.ADBPath
+		if cfg.ADBPath != "" {
+			adbPath = cfg.ADBPath
+		} else {
+			adbPath = resolveTools(cfg).ADBPath
 		}
 	}
 	if adbPath == "" {
