@@ -24,7 +24,7 @@
                 Source="$(var.ExeSource)"
                 KeyPath="yes" />
         </Component>
-        <Component Id="ProjectNotices" Guid="*">
+        <Component Id="ProjectNotices" Guid="9ba173f3-608e-4f94-b153-6dea08eea65d">
           <File Id="ProjectLicenseFile"
                 Name="LICENSE"
                 Source="$(var.NoticesSource)\LICENSE"
@@ -49,7 +49,7 @@
             </Component>
           </Directory>
           <Directory Id="LicenceFFmpegDir" Name="ffmpeg">
-            <Component Id="LicenceFFmpeg" Guid="*">
+            <Component Id="LicenceFFmpeg" Guid="4759d9fc-0a06-411e-96e9-5b44f4a8dbc0">
               <File Id="LicenceFFmpegLgplFile"
                     Name="COPYING.LGPLv2.1"
                     Source="$(var.NoticesSource)\licenses\ffmpeg\COPYING.LGPLv2.1"
@@ -60,7 +60,7 @@
             </Component>
           </Directory>
           <Directory Id="LicenceGccDir" Name="gcc">
-            <Component Id="LicenceGcc" Guid="*">
+            <Component Id="LicenceGcc" Guid="61895b88-3627-4af4-a636-955cfecd2351">
               <File Id="LicenceGccCopying3File"
                     Name="COPYING3"
                     Source="$(var.NoticesSource)\licenses\gcc\COPYING3"
@@ -71,7 +71,7 @@
             </Component>
           </Directory>
           <Directory Id="LicenceLibusbDir" Name="libusb">
-            <Component Id="LicenceLibusb" Guid="*">
+            <Component Id="LicenceLibusb" Guid="e3368a57-1dac-4f19-8289-d38408b128d5">
               <File Id="LicenceLibusbCopyingFile"
                     Name="COPYING"
                     Source="$(var.NoticesSource)\licenses\libusb\COPYING"
@@ -82,7 +82,7 @@
             </Component>
           </Directory>
           <Directory Id="LicenceMingwW64Dir" Name="mingw-w64">
-            <Component Id="LicenceMingwW64" Guid="*">
+            <Component Id="LicenceMingwW64" Guid="d2b11224-6826-40eb-bf91-aaa7b79b885d">
               <File Id="LicenceMingwW64CopyingFile"
                     Name="COPYING"
                     Source="$(var.NoticesSource)\licenses\mingw-w64\COPYING"
@@ -93,7 +93,7 @@
             </Component>
           </Directory>
           <Directory Id="LicencePlatformToolsDir" Name="platform-tools">
-            <Component Id="LicencePlatformTools" Guid="*">
+            <Component Id="LicencePlatformTools" Guid="cf47b755-2225-42ec-89e6-f420aaff42bc">
               <File Id="LicencePlatformToolsLinuxFile"
                     Name="NOTICE-linux.txt"
                     Source="$(var.NoticesSource)\licenses\platform-tools\NOTICE-linux.txt"
@@ -122,7 +122,7 @@
                     KeyPath="yes" />
             </Component>
             <Directory Id="LicenceSDLHidapiDir" Name="hidapi">
-              <Component Id="LicenceSDLHidapi" Guid="*">
+              <Component Id="LicenceSDLHidapi" Guid="1b36df7d-8f9b-4e52-a8ae-3c70eb77148a">
                 <File Id="LicenceSDLHidapiReadmeFile"
                       Name="LICENSE.txt"
                       Source="$(var.NoticesSource)\licenses\sdl\hidapi\LICENSE.txt"
@@ -140,7 +140,7 @@
             </Directory>
           </Directory>
           <Directory Id="LicenceZlibDir" Name="zlib">
-            <Component Id="LicenceZlib" Guid="*">
+            <Component Id="LicenceZlib" Guid="01d11e78-7f9f-4771-a5f4-004d07e56519">
               <File Id="LicenceZlib1211File"
                     Name="LICENSE-1.2.11"
                     Source="$(var.NoticesSource)\licenses\zlib\LICENSE-1.2.11"

@@ -18,6 +18,19 @@ grep -oE 'Source="\$\(var\.NoticesSource\)\\licenses\\[^"]+"' "$WXS" \
 missing="$(comm -23 "$WORK/disk.txt" "$WORK/wxs.txt")"
 extra="$(comm -13 "$WORK/disk.txt" "$WORK/wxs.txt")"
 
+# WiX cannot generate a component GUID from an unversioned key file
+# when the component contains several licence files (WIX0367).
+awk '
+  /<Component / { component = $0; count = 0; notices = 0 }
+  /<File / { count++ }
+  /NoticesSource/ { notices = 1 }
+  /<\/Component>/ && notices && count > 1 && component ~ /Guid="[*]"/ {
+    print "error: assign a stable GUID to " component
+    failed = 1
+  }
+  END { exit failed }
+' "$WXS" >&2
+
 status=0
 if [ -n "$missing" ]; then
   echo "error: files under licenses/ are not listed in packaging/scrcpy-studio.wxs:" >&2
